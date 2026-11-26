@@ -317,7 +317,7 @@ function sendPlayerToPrison(state: GameState, playerId: string, reason: string):
 function startAuction(state: GameState, tileIndex: number): GameState {
   const map = getMap(state.settings.mapId);
   const tile = map.tiles[tileIndex];
-  const eligible = state.players.filter((p) => !p.bankrupt && p.cash >= 10);
+  const eligible = state.players.filter((p) => !p.bankrupt && p.cash >= 2);
   if (!tile || eligible.length === 0) {
     const next = addLog(
       state,
@@ -335,7 +335,8 @@ function startAuction(state: GameState, tileIndex: number): GameState {
       currentBid: 0,
       highestBidderId: null,
       passedPlayerIds: [],
-      endsAt: Date.now() + 16000,
+      history: [],
+      endsAt: Date.now() + 8000,
       active: true,
     },
   };
@@ -992,8 +993,16 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       const bidder = state.players.find((p) => p.id === action.playerId);
       if (!bidder || bidder.bankrupt) return state;
       if (state.auction.passedPlayerIds.includes(bidder.id)) return state;
-      const minBid = state.auction.currentBid === 0 ? 10 : state.auction.currentBid + 10;
+      const minBid = state.auction.currentBid === 0 ? 2 : state.auction.currentBid + 2;
       if (action.amount < minBid || action.amount > bidder.cash) return state;
+
+      const entry = {
+        playerId: bidder.id,
+        playerName: bidder.name,
+        colorId: bidder.colorId,
+        amount: action.amount,
+        timestamp: Date.now(),
+      };
 
       const next: GameState = {
         ...state,
@@ -1001,7 +1010,8 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           ...state.auction,
           currentBid: action.amount,
           highestBidderId: bidder.id,
-          endsAt: Date.now() + 10000,
+          history: [entry, ...(state.auction.history ?? [])].slice(0, 20),
+          endsAt: Date.now() + 5000,
         },
       };
       return bump(addLog(next, `${bidder.name} bid $${action.amount}`, 'info'));
@@ -1014,8 +1024,9 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
       const updatedPassed = [...state.auction.passedPlayerIds, action.playerId];
       const activePlayers = state.players.filter((p) => !p.bankrupt);
+      const minNext = Math.max(2, state.auction.currentBid + 2);
       const remaining = activePlayers.filter(
-        (p) => !updatedPassed.includes(p.id) && p.cash >= Math.max(10, state.auction!.currentBid + 10)
+        (p) => !updatedPassed.includes(p.id) && p.cash >= minNext
       );
       const nonPassed = activePlayers.filter((p) => !updatedPassed.includes(p.id));
       const nextAuctionState: GameState = {
@@ -1033,7 +1044,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           nonPassed.every(
             (p) =>
               p.id === state.auction!.highestBidderId ||
-              p.cash < state.auction!.currentBid + 10
+              p.cash < minNext
           ))
       ) {
         return reduceGameState(nextAuctionState, { type: 'FINALIZE_AUCTION' });

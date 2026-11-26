@@ -88,11 +88,20 @@ export interface PropertyOwnership {
   mortgaged: boolean;
 }
 
+export interface AuctionBidEntry {
+  playerId: string;
+  playerName: string;
+  colorId: string;
+  amount: number;
+  timestamp: number;
+}
+
 export interface AuctionState {
   tileIndex: number;
   currentBid: number;
   highestBidderId: string | null;
   passedPlayerIds: string[];
+  history: AuctionBidEntry[];
   endsAt: number;
   active: boolean;
 }

@@ -419,26 +419,31 @@ export function useRoomSync({
 
   const gameStatus = gameState?.status;
 
-  // Host handles auction countdown + AI bot turns automatically
+  // Host handles auction countdown (fast 250ms tick) + AI bot turns automatically
   useEffect(() => {
     if (!isHostMode || gameStatus !== 'playing') return;
 
+    let lastBotTick = 0;
     const timer = setInterval(() => {
       const cur = stateRef.current;
       if (!cur || cur.status !== 'playing') return;
 
-      if (cur.phase === 'auction' && cur.auction?.active && Date.now() >= cur.auction.endsAt) {
+      const now = Date.now();
+      if (cur.phase === 'auction' && cur.auction?.active && now >= cur.auction.endsAt) {
         const next = reduceGameState(cur, { type: 'FINALIZE_AUCTION' });
         if (next !== cur) commitHostState(next);
         return;
       }
 
-      const botAction = computeBotAction(cur);
-      if (botAction) {
-        const next = reduceGameState(cur, botAction);
-        if (next !== cur) commitHostState(next);
+      if (now - lastBotTick >= 650) {
+        lastBotTick = now;
+        const botAction = computeBotAction(cur);
+        if (botAction) {
+          const next = reduceGameState(cur, botAction);
+          if (next !== cur) commitHostState(next);
+        }
       }
-    }, 850);
+    }, 250);
 
     return () => clearInterval(timer);
   }, [isHostMode, gameStatus, commitHostState]);
