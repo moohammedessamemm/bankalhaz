@@ -29,6 +29,7 @@ import { SettingsPanel } from '@/components/SettingsPanel';
 import { TradeModal } from '@/components/TradeModal';
 import { AVATAR_COLORS } from '@/data/avatars';
 import { EN } from '@/data/i18n';
+import { getMap } from '@/data/maps';
 import { soundFX } from '@/lib/sound';
 import { useRoomSync } from '@/lib/useRoomSync';
 import { GameAction, TileData } from '@/types/game';
@@ -59,9 +60,14 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [rolling, setRolling] = useState(false);
+  const [visualPositions, setVisualPositions] = useState<Record<string, number>>({});
+  const [hoppingPlayerId, setHoppingPlayerId] = useState<string | null>(null);
 
   const prevVersionRef = useRef<number>(0);
   const prevRollSeqRef = useRef<number>(0);
+  const prevPositionsRef = useRef<Record<string, number>>({});
+  const hopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoppingRef = useRef<string | null>(null);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -109,7 +115,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       soundFX.playDice();
       raf = requestAnimationFrame(() => {
         setRolling(true);
-        stopTimer = setTimeout(() => setRolling(false), 550);
+        stopTimer = setTimeout(() => setRolling(false), 500);
       });
     } else if (prevVersionRef.current !== 0 && gameState.version !== prevVersionRef.current) {
       const latestLog = gameState.logs[0];
@@ -129,6 +135,80 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       }
     }
     prevVersionRef.current = gameState.version;
+
+    // Step-by-step smooth token hop animation when any player's position changes
+    const mapLen = getMap(gameState.settings.mapId).tiles.length;
+    const prevPosMap = prevPositionsRef.current;
+    let movedPlayer: { id: string; path: number[] } | null = null;
+    const syncedPositions: Record<string, number> = {};
+
+    for (const p of gameState.players) {
+      syncedPositions[p.id] = p.position;
+      const prevPos = prevPosMap[p.id];
+      if (
+        gameState.status === 'playing' &&
+        prevPos !== undefined &&
+        prevPos !== p.position &&
+        !p.inPrison
+      ) {
+        const fwd = (p.position - prevPos + mapLen) % mapLen;
+        const bwd = (prevPos - p.position + mapLen) % mapLen;
+        if (bwd > 0 && bwd <= 5) {
+          const path: number[] = [];
+          for (let s = 1; s <= bwd; s++) path.push((prevPos - s + mapLen) % mapLen);
+          movedPlayer = { id: p.id, path };
+        } else if (fwd > 0 && fwd <= 14) {
+          const path: number[] = [];
+          for (let s = 1; s <= fwd; s++) path.push((prevPos + s) % mapLen);
+          movedPlayer = { id: p.id, path };
+        }
+      }
+      prevPosMap[p.id] = p.position;
+    }
+
+    if (movedPlayer && movedPlayer.path.length > 0) {
+      const { id: pid, path } = movedPlayer;
+      if (hopTimerRef.current) clearTimeout(hopTimerRef.current);
+      let stepIdx = 0;
+
+      const startHop = () => {
+        hoppingRef.current = pid;
+        setHoppingPlayerId(pid);
+        const advance = () => {
+          const tilePos = path[stepIdx];
+          setVisualPositions((prev) => ({ ...prev, [pid]: tilePos }));
+          soundFX.playStep();
+          stepIdx++;
+          if (stepIdx < path.length) {
+            hopTimerRef.current = setTimeout(advance, 80);
+          } else {
+            hopTimerRef.current = setTimeout(() => {
+              hoppingRef.current = null;
+              setHoppingPlayerId(null);
+            }, 110);
+          }
+        };
+        advance();
+      };
+
+      hopTimerRef.current = setTimeout(startHop, didRoll ? 160 : 40);
+    } else {
+      const rafSync = requestAnimationFrame(() => {
+        setVisualPositions((prev) => {
+          const next = { ...prev };
+          for (const [id, pos] of Object.entries(syncedPositions)) {
+            if (hoppingRef.current !== id) next[id] = pos;
+          }
+          return next;
+        });
+      });
+      return () => {
+        cancelAnimationFrame(rafSync);
+        if (raf) cancelAnimationFrame(raf);
+        if (stopTimer) clearTimeout(stopTimer);
+      };
+    }
+
     return () => {
       if (raf) cancelAnimationFrame(raf);
       if (stopTimer) clearTimeout(stopTimer);
@@ -637,6 +717,8 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
             myPlayerId={identity.id}
             isHostMode={isHostMode}
             rolling={rolling}
+            visualPositions={visualPositions}
+            hoppingPlayerId={hoppingPlayerId}
             hoveredPlayerId={hoveredPlayerId}
             copiedInvite={copiedInvite}
             onCopyInvite={copyInviteLink}
@@ -675,7 +757,9 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
         />
       )}
 
-      <AuctionModal state={gameState} myPlayerId={identity.id} onDispatch={handleDispatch} />
+      {!hoppingPlayerId && (
+        <AuctionModal state={gameState} myPlayerId={identity.id} onDispatch={handleDispatch} />
+      )}
 
       <TradeModal
         open={showTrade}

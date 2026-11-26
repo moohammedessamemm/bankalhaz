@@ -96,7 +96,7 @@ function CubeDie({
           height: cubePx,
           transformStyle: 'preserve-3d',
           transform: `rotateX(${spinX}deg) rotateY(${spinY}deg)`,
-          transition: 'transform 680ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: 'transform 480ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
         className="relative"
       >

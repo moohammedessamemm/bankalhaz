@@ -74,7 +74,7 @@ export function useRoomSync({
     if (client && client.connected) {
       const payload: WireFromHost = { type: 'STATE_SYNC', state: next };
       client.publish(topicsRef.current.state, JSON.stringify(payload), {
-        qos: 1,
+        qos: 0,
         retain: true,
       });
     }
@@ -115,7 +115,7 @@ export function useRoomSync({
         if (client && client.connected) {
           const payload: WireToHost = { type: 'ACTION', action };
           client.publish(topicsRef.current.toHost, JSON.stringify(payload), {
-            qos: 1,
+            qos: 0,
             retain: false,
           });
         }
@@ -435,7 +435,7 @@ export function useRoomSync({
         return;
       }
 
-      if (now - lastBotTick >= 650) {
+      if (now - lastBotTick >= 550) {
         lastBotTick = now;
         const botAction = computeBotAction(cur);
         if (botAction) {
@@ -443,7 +443,7 @@ export function useRoomSync({
           if (next !== cur) commitHostState(next);
         }
       }
-    }, 250);
+    }, 150);
 
     return () => clearInterval(timer);
   }, [isHostMode, gameStatus, commitHostState]);

@@ -336,7 +336,7 @@ function startAuction(state: GameState, tileIndex: number): GameState {
       highestBidderId: null,
       passedPlayerIds: [],
       history: [],
-      endsAt: Date.now() + 8000,
+      endsAt: Date.now() + 7000,
       active: true,
     },
   };
@@ -1011,7 +1011,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           currentBid: action.amount,
           highestBidderId: bidder.id,
           history: [entry, ...(state.auction.history ?? [])].slice(0, 20),
-          endsAt: Date.now() + 5000,
+          endsAt: Date.now() + 7000,
         },
       };
       return bump(addLog(next, `${bidder.name} bid $${action.amount}`, 'info'));

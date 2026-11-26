@@ -30,6 +30,8 @@ interface GameBoardProps {
   myPlayerId: string;
   isHostMode: boolean;
   rolling: boolean;
+  visualPositions: Record<string, number>;
+  hoppingPlayerId: string | null;
   hoveredPlayerId: string | null;
   copiedInvite: boolean;
   onCopyInvite: () => void;
@@ -58,6 +60,8 @@ export function GameBoard({
   myPlayerId,
   isHostMode,
   rolling,
+  visualPositions,
+  hoppingPlayerId,
   hoveredPlayerId,
   copiedInvite,
   onCopyInvite,
@@ -98,12 +102,15 @@ export function GameBoard({
             : null;
           const ownerColor = owner ? getAvatarColor(owner.colorId).hex : null;
           const playersHere = state.players.filter(
-            (p) => !p.bankrupt && p.position === tile.index
+            (p) => !p.bankrupt && (visualPositions[p.id] ?? p.position) === tile.index
           );
           const isInspectable =
             tile.type === 'property' || tile.type === 'airport' || tile.type === 'utility';
+          const currentVisualPos = currentPlayer
+            ? (visualPositions[currentPlayer.id] ?? currentPlayer.position)
+            : -1;
           const isLandedHere =
-            state.status === 'playing' && currentPlayer?.position === tile.index;
+            state.status === 'playing' && currentVisualPos === tile.index;
 
           const isHoveredOwner = Boolean(hoveredPlayerId && ownership?.ownerId === hoveredPlayerId);
           const isDimmedByHover = Boolean(hoveredPlayerId && !isHoveredOwner);
@@ -379,15 +386,20 @@ export function GameBoard({
               {/* Player Tokens */}
               {playersHere.length > 0 && (
                 <div className="pointer-events-none absolute inset-0 flex flex-wrap items-center justify-center gap-0.5 p-0.5 z-10">
-                  {playersHere.map((p) => (
-                    <PlayerAvatar
-                      key={p.id}
-                      colorId={p.colorId}
-                      size="xs"
-                      active={state.status === 'playing' && currentPlayer?.id === p.id}
-                      className="shadow-md ring-1 ring-black/60"
-                    />
-                  ))}
+                  {playersHere.map((p) => {
+                    const isHopping = hoppingPlayerId === p.id;
+                    return (
+                      <PlayerAvatar
+                        key={p.id}
+                        colorId={p.colorId}
+                        size="xs"
+                        active={state.status === 'playing' && currentPlayer?.id === p.id}
+                        className={`shadow-md ring-1 ring-black/60 transition-transform duration-150 ${
+                          isHopping ? 'scale-125 -translate-y-1.5 ring-2 ring-sky-300' : ''
+                        }`}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </button>
@@ -465,7 +477,7 @@ export function GameBoard({
                   </div>
                 </div>
 
-                {activeControlId && (
+                {activeControlId && !hoppingPlayerId && (
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {state.phase === 'waiting_roll' && (
                       <>
