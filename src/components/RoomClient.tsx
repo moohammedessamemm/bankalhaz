@@ -67,8 +67,16 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   const prevRollSeqRef = useRef<number>(0);
   const prevPositionsRef = useRef<Record<string, number>>({});
   const hopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rollingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoppingRef = useRef<string | null>(null);
   const justRolledLocallyRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      if (hopTimerRef.current) clearTimeout(hopTimerRef.current);
+      if (rollingTimerRef.current) clearTimeout(rollingTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -107,7 +115,6 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   useEffect(() => {
     if (!gameState) return;
     let raf = 0;
-    let stopTimer: ReturnType<typeof setTimeout> | null = null;
 
     const didRoll = gameState.rollSeq !== prevRollSeqRef.current;
     prevRollSeqRef.current = gameState.rollSeq;
@@ -118,8 +125,12 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       if (!alreadyRolledLocally) {
         soundFX.playDice();
         raf = requestAnimationFrame(() => {
+          if (rollingTimerRef.current) clearTimeout(rollingTimerRef.current);
           setRolling(true);
-          stopTimer = setTimeout(() => setRolling(false), 450);
+          rollingTimerRef.current = setTimeout(() => {
+            setRolling(false);
+            rollingTimerRef.current = null;
+          }, 450);
         });
       }
     } else if (prevVersionRef.current !== 0 && gameState.version !== prevVersionRef.current) {
@@ -212,13 +223,11 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       return () => {
         cancelAnimationFrame(rafSync);
         if (raf) cancelAnimationFrame(raf);
-        if (stopTimer) clearTimeout(stopTimer);
       };
     }
 
     return () => {
       if (raf) cancelAnimationFrame(raf);
-      if (stopTimer) clearTimeout(stopTimer);
     };
   }, [gameState]);
 
@@ -242,9 +251,13 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   const handleDispatch = (action: GameAction) => {
     if (action.type === 'ROLL_DICE') {
       justRolledLocallyRef.current = true;
+      if (rollingTimerRef.current) clearTimeout(rollingTimerRef.current);
       setRolling(true);
       soundFX.playDice();
-      setTimeout(() => setRolling(false), 450);
+      rollingTimerRef.current = setTimeout(() => {
+        setRolling(false);
+        rollingTimerRef.current = null;
+      }, 450);
     }
     dispatch(action);
   };
