@@ -1,5 +1,3 @@
-export type Language = 'ar' | 'en';
-
 export type BoardMapId = 'bankalhaz_mega' | 'arab_world' | 'classic_palestine';
 
 export type TileType =
@@ -31,11 +29,9 @@ export interface TileData {
   id: string;
   index: number;
   type: TileType;
-  nameAr: string;
-  nameEn: string;
+  name: string;
   countryId?: string;
-  countryNameAr?: string;
-  countryNameEn?: string;
+  countryName?: string;
   color?: string;
   flagCode?: FlagCode;
   price?: number;
@@ -43,16 +39,12 @@ export interface TileData {
   hotelCost?: number;
   /** [baseRent, 1house, 2houses, 3houses, 4houses, hotel] */
   rents?: [number, number, number, number, number, number];
-  taxPercent?: number;
-  taxAmount?: number;
 }
 
 export interface BoardMapDefinition {
   id: BoardMapId;
-  nameAr: string;
-  nameEn: string;
-  descriptionAr: string;
-  descriptionEn: string;
+  name: string;
+  description: string;
   sideCount: number; // inner tiles per side (9 for 40-tile, 11 for 48-tile)
   tiles: TileData[];
 }
@@ -84,6 +76,7 @@ export interface Player {
   position: number;
   inPrison: boolean;
   prisonTurns: number;
+  skipTurns: number;
   getOutOfPrisonCards: number;
   bankrupt: boolean;
 }
@@ -122,7 +115,9 @@ export type CardAction =
   | { type: 'COLLECT_FROM_PLAYERS'; amount: number }
   | { type: 'PAY_TO_PLAYERS'; amount: number }
   | { type: 'MOVE_TO'; tileIndex: number; collectStart?: boolean }
+  | { type: 'MOVE_NEAR_START' }
   | { type: 'MOVE_REL'; steps: number }
+  | { type: 'SKIP_TURN'; turns: number }
   | { type: 'GO_TO_PRISON' }
   | { type: 'GET_OUT_CARD' }
   | { type: 'REPAIRS'; perHouse: number; perHotel: number }
@@ -130,11 +125,9 @@ export type CardAction =
 
 export interface GameCard {
   id: string;
-  deck: 'treasure' | 'surprise';
-  titleAr: string;
-  titleEn: string;
-  descriptionAr: string;
-  descriptionEn: string;
+  deck: 'treasure' | 'surprise' | 'tax';
+  title: string;
+  description: string;
   action: CardAction;
 }
 
@@ -149,8 +142,7 @@ export type TurnPhase =
 export interface LogEntry {
   id: string;
   timestamp: number;
-  textAr: string;
-  textEn: string;
+  text: string;
   tone?: 'info' | 'good' | 'bad' | 'warn' | 'special';
 }
 
@@ -171,6 +163,7 @@ export interface GameState {
   currentTurnIndex: number;
   phase: TurnPhase;
   dice: [number, number];
+  rollSeq: number;
   doublesCount: number;
   canRollAgain: boolean;
   properties: Record<number, PropertyOwnership>;

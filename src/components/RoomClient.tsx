@@ -3,15 +3,17 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  ArrowLeftRight,
   Bot,
+  Building2,
   Check,
   Copy,
   Crown,
-  Globe,
   LogOut,
   MessageSquare,
   Palette,
   Send,
+  Skull,
   UserPlus,
   Volume2,
   VolumeX,
@@ -26,10 +28,10 @@ import { PropertyPopover } from '@/components/PropertyPopover';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { TradeModal } from '@/components/TradeModal';
 import { AVATAR_COLORS } from '@/data/avatars';
-import { t } from '@/data/i18n';
+import { EN } from '@/data/i18n';
 import { soundFX } from '@/lib/sound';
 import { useRoomSync } from '@/lib/useRoomSync';
-import { GameAction, Language, TileData } from '@/types/game';
+import { GameAction, TileData } from '@/types/game';
 
 interface RoomClientProps {
   roomCode: string;
@@ -37,7 +39,6 @@ interface RoomClientProps {
 }
 
 export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
-  const [lang, setLang] = useState<Language>('ar');
   const [muted, setMuted] = useState(false);
   const [identity, setIdentity] = useState<{
     id: string;
@@ -49,6 +50,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   const [tempColor, setTempColor] = useState('gold');
 
   const [selectedTile, setSelectedTile] = useState<TileData | null>(null);
+  const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null);
   const [showTrade, setShowTrade] = useState(false);
   const [showProps, setShowProps] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
@@ -59,8 +61,8 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   const [rolling, setRolling] = useState(false);
 
   const prevVersionRef = useRef<number>(0);
+  const prevRollSeqRef = useRef<number>(0);
 
-  // Initialize per-tab player ID + saved profile
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       let tabPlayerId = sessionStorage.getItem('bankalhaz_player_id');
@@ -72,8 +74,6 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       const savedName = localStorage.getItem('bankalhaz_player_name') || '';
       const savedColor =
         localStorage.getItem('bankalhaz_player_color') || (isHostIntent ? 'sky' : 'gold');
-      const savedLang = (localStorage.getItem('bankalhaz_lang') as Language) || 'ar';
-      setLang(savedLang);
 
       if (!savedName && !isHostIntent) {
         setTempColor(savedColor);
@@ -81,7 +81,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       } else {
         setIdentity({
           id: tabPlayerId,
-          name: savedName || 'المضيف',
+          name: savedName || 'Host',
           colorId: savedColor,
         });
       }
@@ -97,24 +97,27 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
     isHostIntent,
   });
 
-  // Trigger audio + dice tumble animation on game state updates
   useEffect(() => {
     if (!gameState) return;
     let raf = 0;
     let stopTimer: ReturnType<typeof setTimeout> | null = null;
-    if (prevVersionRef.current !== 0 && gameState.version !== prevVersionRef.current) {
+
+    const didRoll = gameState.rollSeq !== prevRollSeqRef.current;
+    prevRollSeqRef.current = gameState.rollSeq;
+
+    if (didRoll) {
+      soundFX.playDice();
+      raf = requestAnimationFrame(() => {
+        setRolling(true);
+        stopTimer = setTimeout(() => setRolling(false), 550);
+      });
+    } else if (prevVersionRef.current !== 0 && gameState.version !== prevVersionRef.current) {
       const latestLog = gameState.logs[0];
-      if (latestLog?.textEn.includes('rolled')) {
-        soundFX.playDice();
-        raf = requestAnimationFrame(() => {
-          setRolling(true);
-          stopTimer = setTimeout(() => setRolling(false), 450);
-        });
-      } else if (latestLog?.textEn.includes('built')) {
+      if (latestLog?.text.includes('built')) {
         soundFX.playBuild();
-      } else if (latestLog?.textEn.includes('prison') || latestLog?.textEn.includes('Prison')) {
+      } else if (latestLog?.text.includes('prison') || latestLog?.text.includes('Prison')) {
         soundFX.playPrison();
-      } else if (latestLog?.textEn.includes('bid')) {
+      } else if (latestLog?.text.includes('bid')) {
         soundFX.playBid();
       } else if (latestLog?.tone === 'good') {
         soundFX.playCashIn();
@@ -131,14 +134,6 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       if (stopTimer) clearTimeout(stopTimer);
     };
   }, [gameState]);
-
-  const tr = t(lang);
-
-  const toggleLang = () => {
-    const next: Language = lang === 'ar' ? 'en' : 'ar';
-    setLang(next);
-    localStorage.setItem('bankalhaz_lang', next);
-  };
 
   const toggleSound = () => {
     const next = !muted;
@@ -158,38 +153,39 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   };
 
   const handleDispatch = (action: GameAction) => {
+    if (action.type === 'ROLL_DICE') {
+      setRolling(true);
+      soundFX.playDice();
+      setTimeout(() => setRolling(false), 550);
+    }
     dispatch(action);
   };
 
-  // Name prompt for guests arriving directly via invite link
   if (needNamePrompt) {
     return (
-      <div
-        dir={lang === 'ar' ? 'rtl' : 'ltr'}
-        className="min-h-screen flex items-center justify-center p-4"
-      >
+      <div className="min-h-screen flex items-center justify-center p-4">
         <div className="w-full max-w-md rounded-2xl border border-sky-400/25 bg-[#0b1836] p-6 shadow-2xl space-y-5">
           <div className="text-center space-y-1">
-            <h1 className="text-2xl font-black text-white">{tr.brand}</h1>
+            <h1 className="text-2xl font-black text-white">{EN.brand}</h1>
             <p className="text-xs text-sky-300">
-              {tr.roomCodeLabel}: <span className="font-mono font-bold">{roomCode}</span>
+              {EN.roomCodeLabel}: <span className="font-mono font-bold">{roomCode}</span>
             </p>
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-slate-300">{tr.yourName}</label>
+            <label className="block text-xs font-bold text-slate-300">{EN.yourName}</label>
             <input
               type="text"
               value={tempName}
               onChange={(e) => setTempName(e.target.value)}
-              placeholder={tr.enterName}
+              placeholder={EN.enterName}
               maxLength={18}
               className="w-full rounded-xl border border-sky-400/25 bg-[#071128] px-4 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-slate-300">{tr.chooseAvatar}</label>
+            <label className="block text-xs font-bold text-slate-300">{EN.chooseAvatar}</label>
             <div className="grid grid-cols-6 gap-2.5 place-items-center py-1">
               {AVATAR_COLORS.map((c) => (
                 <button
@@ -208,7 +204,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
 
           <button
             onClick={() => {
-              const finalName = tempName.trim() || (lang === 'ar' ? 'لاعب' : 'Player');
+              const finalName = tempName.trim() || 'Player';
               localStorage.setItem('bankalhaz_player_name', finalName);
               localStorage.setItem('bankalhaz_player_color', tempColor);
               const tabPlayerId =
@@ -220,7 +216,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
             }}
             className="w-full rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 py-3 text-sm font-extrabold text-white shadow-lg shadow-sky-500/25 transition"
           >
-            {tr.joinBtn}
+            {EN.joinBtn}
           </button>
         </div>
       </div>
@@ -229,18 +225,15 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
 
   if (!gameState || !identity) {
     return (
-      <div
-        dir={lang === 'ar' ? 'rtl' : 'ltr'}
-        className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center"
-      >
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center">
         <div className="w-12 h-12 rounded-full border-4 border-sky-500/30 border-t-sky-400 animate-spin" />
-        <p className="text-sm font-bold text-sky-200">{errorMsg || tr.connecting}</p>
+        <p className="text-sm font-bold text-sky-200">{errorMsg || EN.connecting}</p>
         {errorMsg && (
           <Link
             href="/"
             className="rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2 text-xs font-bold text-white"
           >
-            {tr.leaveRoom}
+            {EN.leaveRoom}
           </Link>
         )}
       </div>
@@ -248,20 +241,21 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   }
 
   const me = gameState.players.find((p) => p.id === identity.id);
+  const isLobby = gameState.status === 'lobby';
 
   return (
-    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen flex flex-col">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-sky-400/15 bg-[#060f26]/90 backdrop-blur-md px-3 sm:px-6 py-2.5">
+    <div className="min-h-screen flex flex-col">
+      {/* Compact Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-sky-400/15 bg-[#060f26]/90 backdrop-blur-md px-3 sm:px-5 py-2">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <Link href="/" className="flex items-center gap-2 group">
               <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg shadow-sky-500/30 font-black text-white text-sm">
-                ب
+                B
               </div>
               <div>
                 <div className="text-sm sm:text-base font-black text-white leading-none">
-                  {tr.brand}
+                  {EN.brand}
                 </div>
                 <div className="text-[10px] font-bold tracking-widest text-sky-400">
                   bankalhaz
@@ -285,10 +279,10 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
               )}
               <span>
                 {connStatus === 'connected'
-                  ? tr.connectionOnline
+                  ? EN.connectionOnline
                   : connStatus === 'local'
-                    ? tr.connectionLocal
-                    : tr.connecting}
+                    ? EN.connectionLocal
+                    : EN.connecting}
               </span>
             </span>
           </div>
@@ -298,25 +292,25 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
               onClick={copyInviteLink}
               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/25 bg-[#0f2046] hover:bg-[#173066] px-3 py-1.5 text-xs font-bold text-sky-200 transition"
             >
-              {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{copiedInvite ? tr.copied : tr.copyInvite}</span>
+              {copiedInvite ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{copiedInvite ? EN.copied : EN.copyInvite}</span>
               <span className="font-mono text-sky-300">{roomCode}</span>
             </button>
 
             <button
               onClick={toggleSound}
-              title={muted ? tr.soundOff : tr.soundOn}
+              title={muted ? EN.soundOff : EN.soundOn}
               className="rounded-xl border border-sky-400/20 bg-[#0f2046] hover:bg-[#173066] p-2 text-slate-200 transition"
             >
-              {muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-sky-300" />}
-            </button>
-
-            <button
-              onClick={toggleLang}
-              className="inline-flex items-center gap-1 rounded-xl border border-sky-400/20 bg-[#0f2046] hover:bg-[#173066] px-2.5 py-1.5 text-xs font-bold text-slate-200 transition"
-            >
-              <Globe className="w-3.5 h-3.5 text-sky-400" />
-              <span>{lang === 'ar' ? 'EN' : 'عربي'}</span>
+              {muted ? (
+                <VolumeX className="w-4 h-4 text-rose-300" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-sky-300" />
+              )}
             </button>
 
             <Link
@@ -324,35 +318,40 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
               className="inline-flex items-center gap-1 rounded-xl border border-rose-400/20 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-bold text-rose-200 transition"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{tr.leaveRoom}</span>
+              <span className="hidden sm:inline">{EN.leaveRoom}</span>
             </Link>
           </div>
         </div>
       </header>
 
-      {/* Main 3-Column Game Arena */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto p-2.5 sm:p-4 grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)_320px] gap-4 items-start">
-        {/* Column 1: Players & Chat */}
+      {/* Main Arena: 3 cols in lobby (with Settings), 2 cols while playing (full-height board!) */}
+      <main
+        className={`flex-1 max-w-[1440px] w-full mx-auto p-2 sm:p-3 grid grid-cols-1 gap-3 items-start ${
+          isLobby
+            ? 'lg:grid-cols-[275px_minmax(0,1fr)_320px]'
+            : 'lg:grid-cols-[290px_minmax(0,1fr)]'
+        }`}
+      >
+        {/* Left Sidebar: Players + Portfolio Actions + Chat */}
         <div className="space-y-3 order-2 lg:order-1">
-          <div className="rounded-2xl border border-sky-400/15 bg-[#0b1836]/90 p-3.5 shadow-xl space-y-3">
+          <div className="rounded-2xl border border-sky-400/15 bg-[#0b1836]/90 p-3.5 shadow-xl space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-sky-300">
-                {tr.playersTitle} ({gameState.players.length}/{gameState.settings.maxPlayers})
+                {EN.playersTitle} ({gameState.players.length}/{gameState.settings.maxPlayers})
               </h2>
-              {me && gameState.status === 'lobby' && (
+              {me && isLobby && (
                 <button
                   onClick={() => setShowAppearance(!showAppearance)}
                   className="inline-flex items-center gap-1 rounded-lg border border-sky-400/25 bg-sky-500/10 hover:bg-sky-500/20 px-2 py-1 text-[11px] font-bold text-sky-200 transition"
                 >
                   <Palette className="w-3 h-3" />
-                  <span>{tr.changeAppearance}</span>
+                  <span>{EN.changeAppearance}</span>
                 </button>
               )}
             </div>
 
-            {/* Appearance Color Picker matching Image 8 */}
             {showAppearance && me && (
-              <div className="rounded-xl border border-sky-400/25 bg-[#08132c] p-3 space-y-2">
+              <div className="rounded-xl border border-sky-400/25 bg-[#08132c] p-3">
                 <div className="grid grid-cols-4 gap-2 place-items-center">
                   {AVATAR_COLORS.map((c) => (
                     <button
@@ -379,53 +378,68 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
               </div>
             )}
 
-            {/* Player List */}
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {gameState.players.map((p, idx) => {
                 const isTurn =
                   gameState.status === 'playing' && gameState.currentTurnIndex === idx;
+                const propCount = Object.values(gameState.properties).filter(
+                  (prop) => prop.ownerId === p.id
+                ).length;
+
                 return (
                   <div
                     key={p.id}
-                    className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 transition ${
-                      isTurn
-                        ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_16px_rgba(56,189,248,0.2)]'
-                        : 'border-sky-400/10 bg-[#0f2046]/70'
+                    onMouseEnter={() =>
+                      gameState.status === 'playing' && setHoveredPlayerId(p.id)
+                    }
+                    onMouseLeave={() => setHoveredPlayerId(null)}
+                    className={`flex items-center justify-between gap-2 rounded-xl border p-2 transition cursor-pointer ${
+                      hoveredPlayerId === p.id
+                        ? 'border-white/70 bg-sky-500/25 shadow-[0_0_18px_rgba(56,189,248,0.35)]'
+                        : isTurn
+                          ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_16px_rgba(56,189,248,0.2)]'
+                          : 'border-sky-400/10 bg-[#0f2046]/70 hover:border-sky-400/40'
                     } ${p.bankrupt ? 'opacity-45 grayscale' : ''}`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <PlayerAvatar colorId={p.colorId} size="sm" active={isTurn} />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-white truncate">
-                            {p.name}
-                          </span>
+                          <span className="text-xs font-bold text-white truncate">{p.name}</span>
                           {p.isHost && (
                             <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
                               <Crown className="w-2.5 h-2.5" />
-                              {tr.hostBadge}
+                              {EN.hostBadge}
                             </span>
                           )}
                           {p.isBot && (
                             <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">
-                              {tr.botBadge}
+                              {EN.botBadge}
                             </span>
                           )}
                           {p.isLocal && (
                             <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
-                              {tr.localBadge}
+                              {EN.localBadge}
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px]">
+                        <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                          {gameState.status === 'playing' && (
+                            <span className="text-sky-300/80 font-semibold">
+                              {propCount} {propCount === 1 ? 'property' : 'properties'}
+                            </span>
+                          )}
                           {p.inPrison && (
-                            <span className="text-rose-300 font-bold">{tr.inPrisonStatus}</span>
+                            <span className="text-rose-300 font-bold">{EN.inPrisonStatus}</span>
+                          )}
+                          {p.skipTurns > 0 && (
+                            <span className="text-amber-300 font-bold">{EN.pausedStatus}</span>
                           )}
                           {p.cash < 0 && !p.bankrupt && (
-                            <span className="text-rose-400 font-bold">{tr.inDebtStatus}</span>
+                            <span className="text-rose-400 font-bold">{EN.inDebtStatus}</span>
                           )}
                           {p.bankrupt && (
-                            <span className="text-slate-400 font-bold">{tr.bankruptStatus}</span>
+                            <span className="text-slate-400 font-bold">{EN.bankruptStatus}</span>
                           )}
                         </div>
                       </div>
@@ -436,19 +450,19 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
                         className={`text-sm font-black font-mono ${
                           p.cash < 0 ? 'text-rose-400' : 'text-emerald-400'
                         }`}
-                        dir="ltr"
                       >
                         ${p.cash}
                       </span>
-                      {me?.isHost && gameState.status === 'lobby' && p.id !== me.id && (
+                      {me?.isHost && isLobby && p.id !== me.id && (
                         <button
-                          onClick={() =>
+                          onClick={(e) => {
+                            e.stopPropagation();
                             handleDispatch({
                               type: 'REMOVE_PLAYER',
                               playerId: me.id,
                               targetId: p.id,
-                            })
-                          }
+                            });
+                          }}
                           className="text-xs text-slate-400 hover:text-rose-400"
                           title="Remove"
                         >
@@ -461,9 +475,8 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
               })}
             </div>
 
-            {/* Host Lobby Controls: Add Bot / Add Local Player */}
             {me?.isHost &&
-              gameState.status === 'lobby' &&
+              isLobby &&
               gameState.players.length < gameState.settings.maxPlayers && (
                 <div className="space-y-2 pt-1">
                   <div className="flex gap-2">
@@ -473,7 +486,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
                         className="flex-1 inline-flex items-center justify-center gap-1 rounded-xl border border-sky-400/25 bg-sky-500/15 hover:bg-sky-500/25 py-2 text-xs font-bold text-sky-200 transition"
                       >
                         <Bot className="w-3.5 h-3.5" />
-                        <span>{tr.addBot}</span>
+                        <span>{EN.addBot}</span>
                       </button>
                     )}
                     <button
@@ -481,7 +494,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
                       className="flex-1 inline-flex items-center justify-center gap-1 rounded-xl border border-cyan-400/25 bg-cyan-500/10 hover:bg-cyan-500/20 py-2 text-xs font-bold text-cyan-200 transition"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
-                      <span>{tr.addLocalPlayer}</span>
+                      <span>{EN.addLocalPlayer}</span>
                     </button>
                   </div>
 
@@ -508,7 +521,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
                         type="text"
                         value={localNameInput}
                         onChange={(e) => setLocalNameInput(e.target.value)}
-                        placeholder={tr.localPlayerName}
+                        placeholder={EN.localPlayerName}
                         className="flex-1 rounded-lg border border-sky-400/25 bg-[#071128] px-2.5 py-1.5 text-xs text-white focus:outline-none"
                       />
                       <button
@@ -523,13 +536,49 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
               )}
           </div>
 
+          {/* Left Panel: Portfolio & Actions Box (moved out of board center!) */}
+          {gameState.status === 'playing' && me && !me.bankrupt && (
+            <div className="rounded-2xl border border-sky-400/20 bg-[#0b1836]/90 p-3.5 shadow-xl space-y-2.5">
+              <h3 className="text-xs font-bold text-sky-300 uppercase tracking-wider">
+                {EN.actionsPanelTitle}
+              </h3>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  onClick={() => setShowProps(true)}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-[#10224a] hover:bg-[#173066] py-2.5 text-xs font-bold text-white transition cursor-pointer"
+                >
+                  <Building2 className="w-4 h-4 text-sky-400" />
+                  <span>{EN.managePropsBtn}</span>
+                </button>
+                <button
+                  onClick={() => setShowTrade(true)}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-[#10224a] hover:bg-[#173066] py-2.5 text-xs font-bold text-white transition cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-4 h-4 text-cyan-400" />
+                  <span>{EN.tradeBtn}</span>
+                </button>
+                {me.cash < 0 && (
+                  <button
+                    onClick={() =>
+                      handleDispatch({ type: 'DECLARE_BANKRUPTCY', playerId: identity.id })
+                    }
+                    className="w-full flex items-center justify-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/20 hover:bg-rose-500/30 py-2 text-xs font-bold text-rose-200 transition cursor-pointer"
+                  >
+                    <Skull className="w-4 h-4" />
+                    <span>{EN.declareBankrupt}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Chat Box */}
-          <div className="rounded-2xl border border-sky-400/15 bg-[#0b1836]/90 p-3.5 shadow-xl space-y-2.5">
+          <div className="rounded-2xl border border-sky-400/15 bg-[#0b1836]/90 p-3.5 shadow-xl space-y-2">
             <div className="flex items-center gap-1.5 text-xs font-bold text-sky-300">
               <MessageSquare className="w-3.5 h-3.5" />
-              <span>{tr.chatTitle}</span>
+              <span>{EN.chatTitle}</span>
             </div>
-            <div className="h-32 overflow-y-auto space-y-1.5 text-xs pe-1">
+            <div className="h-28 overflow-y-auto space-y-1.5 text-xs pr-1">
               {gameState.chat.map((msg) => (
                 <div key={msg.id} className="flex items-start gap-1.5">
                   <PlayerAvatar colorId={msg.colorId} size="xs" className="mt-0.5" />
@@ -557,13 +606,13 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
                 type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder={tr.chatPlaceholder}
+                placeholder={EN.chatPlaceholder}
                 className="flex-1 rounded-xl border border-sky-400/20 bg-[#071128] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-sky-500"
               />
               <button
                 type="submit"
                 className="rounded-xl bg-sky-600 hover:bg-sky-500 p-2 text-white transition"
-                aria-label={tr.sendChat}
+                aria-label={EN.sendChat}
               >
                 <Send className="w-3.5 h-3.5" />
               </button>
@@ -571,39 +620,38 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
           </div>
         </div>
 
-        {/* Column 2: The Interactive Board */}
-        <div className="order-1 lg:order-2 w-full">
+        {/* Center/Right: Interactive Board */}
+        <div className="order-1 lg:order-2 w-full flex justify-center">
           <GameBoard
             state={gameState}
             myPlayerId={identity.id}
             isHostMode={isHostMode}
             rolling={rolling}
-            lang={lang}
+            hoveredPlayerId={hoveredPlayerId}
             copiedInvite={copiedInvite}
             onCopyInvite={copyInviteLink}
             onSelectTile={setSelectedTile}
             onDispatch={handleDispatch}
-            onOpenTrade={() => setShowTrade(true)}
-            onOpenProperties={() => setShowProps(true)}
           />
         </div>
 
-        {/* Column 3: Game Settings Panel */}
-        <div className="order-3">
-          <SettingsPanel
-            settings={gameState.settings}
-            isHost={Boolean(me?.isHost)}
-            locked={gameState.status !== 'lobby'}
-            lang={lang}
-            onUpdate={(patch) =>
-              handleDispatch({
-                type: 'UPDATE_SETTINGS',
-                playerId: identity.id,
-                settings: patch,
-              })
-            }
-          />
-        </div>
+        {/* Right Sidebar: Game Settings (ONLY visible in Lobby; disappears when game starts!) */}
+        {isLobby && (
+          <div className="order-3">
+            <SettingsPanel
+              settings={gameState.settings}
+              isHost={Boolean(me?.isHost)}
+              locked={false}
+              onUpdate={(patch) =>
+                handleDispatch({
+                  type: 'UPDATE_SETTINGS',
+                  playerId: identity.id,
+                  settings: patch,
+                })
+              }
+            />
+          </div>
+        )}
       </main>
 
       {/* Modals */}
@@ -612,24 +660,17 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
           tile={selectedTile}
           state={gameState}
           myPlayerId={identity.id}
-          lang={lang}
           onClose={() => setSelectedTile(null)}
           onDispatch={handleDispatch}
         />
       )}
 
-      <AuctionModal
-        state={gameState}
-        myPlayerId={identity.id}
-        lang={lang}
-        onDispatch={handleDispatch}
-      />
+      <AuctionModal state={gameState} myPlayerId={identity.id} onDispatch={handleDispatch} />
 
       <TradeModal
         open={showTrade}
         state={gameState}
         myPlayerId={identity.id}
-        lang={lang}
         onClose={() => setShowTrade(false)}
         onDispatch={handleDispatch}
       />
@@ -638,7 +679,6 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
         open={showProps}
         state={gameState}
         myPlayerId={identity.id}
-        lang={lang}
         onClose={() => setShowProps(false)}
         onDispatch={handleDispatch}
       />

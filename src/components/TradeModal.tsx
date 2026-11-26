@@ -4,16 +4,15 @@ import { useState } from 'react';
 import { ArrowLeftRight, Check, X } from 'lucide-react';
 import { FlagIcon } from '@/components/FlagIcon';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
-import { t } from '@/data/i18n';
+import { EN } from '@/data/i18n';
 import { getMap } from '@/data/maps';
 import { isPropertyTradable } from '@/lib/engine';
-import { GameAction, GameState, Language } from '@/types/game';
+import { GameAction, GameState } from '@/types/game';
 
 interface TradeModalProps {
   open: boolean;
   state: GameState;
   myPlayerId: string;
-  lang: Language;
   onClose: () => void;
   onDispatch: (action: GameAction) => void;
 }
@@ -22,11 +21,9 @@ export function TradeModal({
   open,
   state,
   myPlayerId,
-  lang,
   onClose,
   onDispatch,
 }: TradeModalProps) {
-  const tr = t(lang);
   const map = getMap(state.settings.mapId);
   const me = state.players.find((p) => p.id === myPlayerId);
   const others = state.players.filter((p) => p.id !== myPlayerId && !p.bankrupt);
@@ -55,7 +52,6 @@ export function TradeModal({
     setList(list.includes(idx) ? list.filter((i) => i !== idx) : [...list, idx]);
   };
 
-  // Incoming Trade Offer popup (automatic whenever pendingTrade is for me!)
   const incoming =
     state.pendingTrade && state.pendingTrade.toPlayerId === myPlayerId ? state.pendingTrade : null;
 
@@ -66,7 +62,7 @@ export function TradeModal({
         <div className="w-full max-w-lg rounded-2xl border border-sky-400/35 bg-[#0b1938] p-5 shadow-2xl space-y-4">
           <div className="flex items-center gap-2 text-sky-300 font-extrabold text-base">
             <ArrowLeftRight className="w-5 h-5" />
-            <span>{tr.incomingTrade}</span>
+            <span>{EN.incomingTrade}</span>
           </div>
 
           {sender && (
@@ -78,13 +74,9 @@ export function TradeModal({
 
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 p-3 space-y-2">
-              <div className="text-xs font-bold text-emerald-300">
-                {lang === 'ar' ? 'تحصل أنت على:' : 'You Receive:'}
-              </div>
+              <div className="text-xs font-bold text-emerald-300">You Receive:</div>
               {incoming.offerCash > 0 && (
-                <div className="text-base font-black text-emerald-400" dir="ltr">
-                  +${incoming.offerCash}
-                </div>
+                <div className="text-base font-black text-emerald-400">+${incoming.offerCash}</div>
               )}
               <div className="space-y-1">
                 {incoming.offerPropertyIndices.map((idx) => {
@@ -92,7 +84,7 @@ export function TradeModal({
                   return (
                     <div key={idx} className="flex items-center gap-1.5 text-xs text-white">
                       {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                      <span>{lang === 'ar' ? tile.nameAr : tile.nameEn}</span>
+                      <span>{tile.name}</span>
                     </div>
                   );
                 })}
@@ -103,13 +95,9 @@ export function TradeModal({
             </div>
 
             <div className="rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 space-y-2">
-              <div className="text-xs font-bold text-rose-300">
-                {lang === 'ar' ? 'تعطي أنت في المقابل:' : 'You Give:'}
-              </div>
+              <div className="text-xs font-bold text-rose-300">You Give:</div>
               {incoming.requestCash > 0 && (
-                <div className="text-base font-black text-rose-300" dir="ltr">
-                  -${incoming.requestCash}
-                </div>
+                <div className="text-base font-black text-rose-300">-${incoming.requestCash}</div>
               )}
               <div className="space-y-1">
                 {incoming.requestPropertyIndices.map((idx) => {
@@ -117,7 +105,7 @@ export function TradeModal({
                   return (
                     <div key={idx} className="flex items-center gap-1.5 text-xs text-white">
                       {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                      <span>{lang === 'ar' ? tile.nameAr : tile.nameEn}</span>
+                      <span>{tile.name}</span>
                     </div>
                   );
                 })}
@@ -141,7 +129,7 @@ export function TradeModal({
               className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 text-sm font-bold text-white transition"
             >
               <Check className="w-4 h-4" />
-              {tr.acceptOffer}
+              {EN.acceptOffer}
             </button>
             <button
               onClick={() =>
@@ -155,7 +143,7 @@ export function TradeModal({
               className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-500 py-2.5 text-sm font-bold text-white transition"
             >
               <X className="w-4 h-4" />
-              {tr.declineOffer}
+              {EN.declineOffer}
             </button>
           </div>
         </div>
@@ -186,7 +174,7 @@ export function TradeModal({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sky-300 font-extrabold text-base">
             <ArrowLeftRight className="w-5 h-5" />
-            <span>{tr.tradeTitle}</span>
+            <span>{EN.tradeTitle}</span>
           </div>
           <button
             onClick={onClose}
@@ -196,10 +184,9 @@ export function TradeModal({
           </button>
         </div>
 
-        {/* Select Partner */}
         <div>
           <label className="block text-xs font-semibold text-slate-300 mb-2">
-            {tr.selectPartner}
+            {EN.selectPartner}
           </label>
           <div className="flex flex-wrap gap-2">
             {others.map((p) => {
@@ -220,9 +207,7 @@ export function TradeModal({
                 >
                   <PlayerAvatar colorId={p.colorId} size="xs" />
                   <span>{p.name}</span>
-                  <span className="text-sky-300" dir="ltr">
-                    ${p.cash}
-                  </span>
+                  <span className="text-sky-300">${p.cash}</span>
                 </button>
               );
             })}
@@ -231,17 +216,14 @@ export function TradeModal({
 
         {selectedPartner && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Your Side */}
             <div className="rounded-xl border border-sky-400/20 bg-[#0f2046] p-3.5 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-sky-300">{tr.yourSide}</span>
-                <span className="text-xs font-bold text-slate-300" dir="ltr">
-                  ${me.cash}
-                </span>
+                <span className="text-sm font-bold text-sky-300">{EN.yourSide}</span>
+                <span className="text-xs font-bold text-slate-300">${me.cash}</span>
               </div>
 
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">{tr.cashOffer}</label>
+                <label className="block text-[11px] text-slate-400 mb-1">{EN.cashOffer}</label>
                 <input
                   type="number"
                   min={0}
@@ -249,13 +231,12 @@ export function TradeModal({
                   value={offerCash}
                   onChange={(e) => setOfferCash(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full rounded-lg border border-sky-400/25 bg-[#09142e] px-3 py-1.5 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                  dir="ltr"
                 />
               </div>
 
               <div className="space-y-1.5 max-h-48 overflow-y-auto">
                 {myTradable.length === 0 ? (
-                  <div className="text-xs text-slate-400 py-2">{tr.noTradableProps}</div>
+                  <div className="text-xs text-slate-400 py-2">{EN.noTradableProps}</div>
                 ) : (
                   myTradable.map((tile) => {
                     const checked = offerProps.includes(tile.index);
@@ -272,9 +253,9 @@ export function TradeModal({
                       >
                         <span className="flex items-center gap-2">
                           {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                          <span>{lang === 'ar' ? tile.nameAr : tile.nameEn}</span>
+                          <span>{tile.name}</span>
                         </span>
-                        <span dir="ltr">${tile.price}</span>
+                        <span>${tile.price}</span>
                       </button>
                     );
                   })
@@ -282,19 +263,16 @@ export function TradeModal({
               </div>
             </div>
 
-            {/* Their Side */}
             <div className="rounded-xl border border-sky-400/20 bg-[#0f2046] p-3.5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-amber-300">
-                  {tr.theirSide} ({selectedPartner.name})
+                  {EN.theirSide} ({selectedPartner.name})
                 </span>
-                <span className="text-xs font-bold text-slate-300" dir="ltr">
-                  ${selectedPartner.cash}
-                </span>
+                <span className="text-xs font-bold text-slate-300">${selectedPartner.cash}</span>
               </div>
 
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">{tr.cashRequest}</label>
+                <label className="block text-[11px] text-slate-400 mb-1">{EN.cashRequest}</label>
                 <input
                   type="number"
                   min={0}
@@ -302,13 +280,12 @@ export function TradeModal({
                   value={requestCash}
                   onChange={(e) => setRequestCash(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full rounded-lg border border-sky-400/25 bg-[#09142e] px-3 py-1.5 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                  dir="ltr"
                 />
               </div>
 
               <div className="space-y-1.5 max-h-48 overflow-y-auto">
                 {theirTradable.length === 0 ? (
-                  <div className="text-xs text-slate-400 py-2">{tr.noTradableProps}</div>
+                  <div className="text-xs text-slate-400 py-2">{EN.noTradableProps}</div>
                 ) : (
                   theirTradable.map((tile) => {
                     const checked = requestProps.includes(tile.index);
@@ -325,9 +302,9 @@ export function TradeModal({
                       >
                         <span className="flex items-center gap-2">
                           {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                          <span>{lang === 'ar' ? tile.nameAr : tile.nameEn}</span>
+                          <span>{tile.name}</span>
                         </span>
-                        <span dir="ltr">${tile.price}</span>
+                        <span>${tile.price}</span>
                       </button>
                     );
                   })
@@ -342,7 +319,7 @@ export function TradeModal({
             onClick={onClose}
             className="rounded-xl bg-slate-700/70 hover:bg-slate-600 px-4 py-2 text-xs font-bold text-slate-200 transition"
           >
-            {tr.declineOffer}
+            {EN.declineOffer}
           </button>
           <button
             disabled={!canSend}
@@ -364,7 +341,7 @@ export function TradeModal({
             }}
             className="rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2 text-xs font-extrabold text-white transition shadow-lg shadow-sky-500/20"
           >
-            {tr.sendOffer}
+            {EN.sendOffer}
           </button>
         </div>
       </div>

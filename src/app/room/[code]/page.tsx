@@ -19,7 +19,7 @@ export default async function RoomPage({
     <Suspense
       fallback={
         <div className="min-h-screen flex items-center justify-center text-sky-300 font-bold">
-          جاري تحميل الغرفة...
+          Loading room...
         </div>
       }
     >

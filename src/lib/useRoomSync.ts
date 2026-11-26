@@ -153,7 +153,7 @@ export function useRoomSync({
         if (!initialState) {
           const hostPlayer: Player = {
             id: playerId,
-            name: playerName || 'المضيف',
+            name: playerName || 'Host',
             colorId: playerColorId || 'sky',
             isHost: true,
             isBot: false,
@@ -162,6 +162,7 @@ export function useRoomSync({
             position: 0,
             inPrison: false,
             prisonTurns: 0,
+            skipTurns: 0,
             getOutOfPrisonCards: 0,
             bankrupt: false,
           };
@@ -207,7 +208,7 @@ export function useRoomSync({
               if (cur.status !== 'lobby') {
                 conn.send({
                   type: 'ERROR',
-                  message: 'اللعبة بدأت بالفعل في هذه الغرفة',
+                  message: 'Game has already started in this room.',
                 } satisfies WireMessage);
                 return;
               }
@@ -215,14 +216,14 @@ export function useRoomSync({
               if (cur.players.length >= cur.settings.maxPlayers) {
                 conn.send({
                   type: 'ERROR',
-                  message: 'الغرفة ممتلئة حالياً',
+                  message: 'This room is currently full.',
                 } satisfies WireMessage);
                 return;
               }
 
               const newPlayer: Player = {
                 id: msg.player.id,
-                name: msg.player.name.trim().slice(0, 18) || `لاعب ${cur.players.length + 1}`,
+                name: msg.player.name.trim().slice(0, 18) || `Player ${cur.players.length + 1}`,
                 colorId: msg.player.colorId || 'gold',
                 isHost: false,
                 isBot: false,
@@ -231,6 +232,7 @@ export function useRoomSync({
                 position: 0,
                 inPrison: false,
                 prisonTurns: 0,
+                skipTurns: 0,
                 getOutOfPrisonCards: 0,
                 bankrupt: false,
               };
@@ -242,8 +244,7 @@ export function useRoomSync({
                   {
                     id: `log-${Date.now()}`,
                     timestamp: Date.now(),
-                    textAr: `انضم ${newPlayer.name} إلى الغرفة`,
-                    textEn: `${newPlayer.name} joined the room`,
+                    text: `${newPlayer.name} joined the room`,
                     tone: 'good' as const,
                   },
                   ...cur.logs,
@@ -311,7 +312,7 @@ export function useRoomSync({
               type: 'JOIN',
               player: {
                 id: playerId,
-                name: playerName || 'لاعب',
+                name: playerName || 'Player',
                 colorId: playerColorId || 'gold',
               },
             } satisfies WireMessage);
@@ -344,10 +345,10 @@ export function useRoomSync({
         peer.on('error', (err) => {
           if (cancelled) return;
           if (err.type === 'peer-unavailable') {
-            setErrorMsg('الغرفة غير موجودة أو المضيف أغلق الاتصال. تأكد من فتح المضيف للغرفة.');
+            setErrorMsg('Room not found or host disconnected. Make sure the host is in the room.');
             setConnStatus('error');
           } else {
-            setErrorMsg('تعذر الاتصال بالغرفة — جاري إعادة المحاولة...');
+            setErrorMsg('Connection interrupted — retrying...');
             retryTimer = setTimeout(() => {
               if (!cancelled) {
                 peer.destroy();

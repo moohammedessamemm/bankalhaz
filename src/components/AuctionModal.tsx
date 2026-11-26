@@ -4,19 +4,17 @@ import { useEffect, useState } from 'react';
 import { Gavel, Timer } from 'lucide-react';
 import { FlagIcon } from '@/components/FlagIcon';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
-import { t } from '@/data/i18n';
+import { EN } from '@/data/i18n';
 import { getMap } from '@/data/maps';
-import { GameAction, GameState, Language } from '@/types/game';
+import { GameAction, GameState } from '@/types/game';
 
 interface AuctionModalProps {
   state: GameState;
   myPlayerId: string;
-  lang: Language;
   onDispatch: (action: GameAction) => void;
 }
 
-export function AuctionModal({ state, myPlayerId, lang, onDispatch }: AuctionModalProps) {
-  const tr = t(lang);
+export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProps) {
   const auction = state.auction;
   const [secondsLeft, setSecondsLeft] = useState(15);
 
@@ -49,7 +47,7 @@ export function AuctionModal({ state, myPlayerId, lang, onDispatch }: AuctionMod
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sky-300 font-extrabold text-base">
             <Gavel className="w-5 h-5" />
-            <span>{tr.auctionTitle}</span>
+            <span>{EN.auctionTitle}</span>
           </div>
           <div
             className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
@@ -61,24 +59,19 @@ export function AuctionModal({ state, myPlayerId, lang, onDispatch }: AuctionMod
           </div>
         </div>
 
-        {/* Property summary */}
         <div className="flex items-center justify-between rounded-xl border border-sky-400/20 bg-[#10244e] p-3.5">
           <div className="flex items-center gap-3">
             {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-9 h-9" />}
             <div>
-              <div className="text-base font-extrabold text-white">
-                {lang === 'ar' ? tile.nameAr : tile.nameEn}
-              </div>
+              <div className="text-base font-extrabold text-white">{tile.name}</div>
               <div className="text-xs text-slate-300">
-                {tr.priceLabel}: <span className="font-bold text-sky-300">${tile.price}</span>
+                {EN.priceLabel}: <span className="font-bold text-sky-300">${tile.price}</span>
               </div>
             </div>
           </div>
-          <div className="text-end">
-            <div className="text-[11px] text-slate-400">{tr.highestBid}</div>
-            <div className="text-2xl font-black text-emerald-400" dir="ltr">
-              ${auction.currentBid}
-            </div>
+          <div className="text-right">
+            <div className="text-[11px] text-slate-400">{EN.highestBid}</div>
+            <div className="text-2xl font-black text-emerald-400">${auction.currentBid}</div>
           </div>
         </div>
 
@@ -88,10 +81,9 @@ export function AuctionModal({ state, myPlayerId, lang, onDispatch }: AuctionMod
             <span className="text-xs font-bold text-emerald-300">{highestBidder.name}</span>
           </div>
         ) : (
-          <div className="text-center text-xs text-slate-400">{tr.noBidsYet}</div>
+          <div className="text-center text-xs text-slate-400">{EN.noBidsYet}</div>
         )}
 
-        {/* Bid controls */}
         {me && !me.bankrupt && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-4 gap-2">
@@ -105,7 +97,6 @@ export function AuctionModal({ state, myPlayerId, lang, onDispatch }: AuctionMod
                       onDispatch({ type: 'PLACE_BID', playerId: myPlayerId, amount: targetBid })
                     }
                     className="rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed py-2.5 text-xs font-extrabold text-white transition shadow"
-                    dir="ltr"
                   >
                     +${inc} (${targetBid})
                   </button>
@@ -118,7 +109,7 @@ export function AuctionModal({ state, myPlayerId, lang, onDispatch }: AuctionMod
               onClick={() => onDispatch({ type: 'PASS_AUCTION', playerId: myPlayerId })}
               className="w-full rounded-xl border border-rose-400/30 bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-40 disabled:cursor-not-allowed py-2.5 text-xs font-bold text-rose-200 transition"
             >
-              {hasPassed ? (lang === 'ar' ? 'تم الانسحاب' : 'Passed') : tr.passAuction}
+              {hasPassed ? 'Withdrawn' : EN.passAuction}
             </button>
           </div>
         )}

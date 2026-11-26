@@ -2,7 +2,7 @@
 
 import { Building2, Home, Lock, Unlock, X } from 'lucide-react';
 import { FlagIcon } from '@/components/FlagIcon';
-import { t } from '@/data/i18n';
+import { EN } from '@/data/i18n';
 import { getMap } from '@/data/maps';
 import {
   canBuildOnTile,
@@ -12,13 +12,12 @@ import {
   getUnmortgageCost,
   ownsFullCountry,
 } from '@/lib/engine';
-import { GameAction, GameState, Language } from '@/types/game';
+import { GameAction, GameState } from '@/types/game';
 
 interface PropertiesModalProps {
   open: boolean;
   state: GameState;
   myPlayerId: string;
-  lang: Language;
   onClose: () => void;
   onDispatch: (action: GameAction) => void;
 }
@@ -27,12 +26,10 @@ export function PropertiesModal({
   open,
   state,
   myPlayerId,
-  lang,
   onClose,
   onDispatch,
 }: PropertiesModalProps) {
   if (!open) return null;
-  const tr = t(lang);
   const map = getMap(state.settings.mapId);
   const myTiles = map.tiles.filter((tile) => state.properties[tile.index]?.ownerId === myPlayerId);
 
@@ -46,7 +43,7 @@ export function PropertiesModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-extrabold text-white">{tr.managePropsBtn}</h3>
+          <h3 className="text-base font-extrabold text-white">{EN.managePropsBtn}</h3>
           <button
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
@@ -57,7 +54,7 @@ export function PropertiesModal({
 
         {myTiles.length === 0 ? (
           <div className="py-10 text-center text-sm text-slate-400">
-            {lang === 'ar' ? 'لا تمتلك أي عقارات حتى الآن' : 'You do not own any properties yet.'}
+            You do not own any properties yet.
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -78,17 +75,15 @@ export function PropertiesModal({
                     {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-6 h-6" />}
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-white">
-                          {lang === 'ar' ? tile.nameAr : tile.nameEn}
-                        </span>
+                        <span className="text-sm font-bold text-white">{tile.name}</span>
                         {fullSet && (
                           <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                            {lang === 'ar' ? 'دولة مكتملة' : 'Full Set'}
+                            Full Set
                           </span>
                         )}
                         {ownership.mortgaged && (
                           <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                            {tr.mortgage}
+                            {EN.mortgage}
                           </span>
                         )}
                       </div>
@@ -96,10 +91,10 @@ export function PropertiesModal({
                         {tile.type === 'property' && (
                           <span>
                             {ownership.houses === 5
-                              ? tr.hotel
+                              ? 'Hotel'
                               : ownership.houses > 0
-                                ? `${ownership.houses} ${lang === 'ar' ? 'منازل' : 'houses'}`
-                                : tr.baseRent}
+                                ? `${ownership.houses} house${ownership.houses > 1 ? 's' : ''}`
+                                : 'Base rent'}
                           </span>
                         )}
                       </div>
@@ -118,7 +113,7 @@ export function PropertiesModal({
                               tileIndex: tile.index,
                             })
                           }
-                          title={lang === 'ar' ? buildCheck.reasonAr : buildCheck.reasonEn}
+                          title={buildCheck.reason}
                           className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-35 px-2.5 py-1.5 text-xs font-bold text-white transition"
                         >
                           {ownership.houses >= 4 ? (
@@ -139,7 +134,7 @@ export function PropertiesModal({
                           }
                           className="rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-35 px-2.5 py-1.5 text-xs font-bold text-white transition"
                         >
-                          {tr.sellBuilding}
+                          {EN.sellBuilding}
                         </button>
                       </>
                     )}
@@ -157,7 +152,7 @@ export function PropertiesModal({
                         className="inline-flex items-center gap-1 rounded-lg bg-amber-600/80 hover:bg-amber-500 disabled:opacity-35 px-2.5 py-1.5 text-xs font-bold text-white transition"
                       >
                         <Lock className="w-3.5 h-3.5" />
-                        <span>{tr.mortgage}</span>
+                        <span>{EN.mortgage}</span>
                       </button>
                     )}
 
@@ -175,7 +170,7 @@ export function PropertiesModal({
                       >
                         <Unlock className="w-3.5 h-3.5" />
                         <span>
-                          {tr.unmortgage} (${getUnmortgageCost(tile)})
+                          {EN.unmortgage} (${getUnmortgageCost(tile)})
                         </span>
                       </button>
                     )}

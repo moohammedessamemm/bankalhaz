@@ -1,4 +1,4 @@
-import { SURPRISE_CARDS, TREASURE_CARDS } from '@/data/cards';
+import { MYSTERY_TAX_OUTCOMES, SURPRISE_CARDS, TREASURE_CARDS } from '@/data/cards';
 import { getMap } from '@/data/maps';
 import {
   BoardMapDefinition,
@@ -33,15 +33,13 @@ function makeId(prefix = 'id'): string {
 
 function addLog(
   state: GameState,
-  textAr: string,
-  textEn: string,
+  text: string,
   tone: LogEntry['tone'] = 'info'
 ): GameState {
   const entry: LogEntry = {
     id: makeId('log'),
     timestamp: Date.now(),
-    textAr,
-    textEn,
+    text,
     tone,
   };
   return {
@@ -59,6 +57,7 @@ export function createInitialGameState(roomCode: string, hostPlayer: Player): Ga
     currentTurnIndex: 0,
     phase: 'waiting_roll',
     dice: [1, 1],
+    rollSeq: 0,
     doublesCount: 0,
     canRollAgain: false,
     properties: {},
@@ -70,8 +69,7 @@ export function createInitialGameState(roomCode: string, hostPlayer: Player): Ga
       {
         id: makeId('log'),
         timestamp: Date.now(),
-        textAr: `تم إنشاء الغرفة ${roomCode} بواسطة ${hostPlayer.name}`,
-        textEn: `Room ${roomCode} created by ${hostPlayer.name}`,
+        text: `Room ${roomCode} created by ${hostPlayer.name}`,
         tone: 'special',
       },
     ],
@@ -102,7 +100,7 @@ export function canBuildOnTile(
   state: GameState,
   playerId: string,
   tileIndex: number
-): { ok: boolean; reasonAr?: string; reasonEn?: string } {
+): { ok: boolean; reason?: string } {
   if (state.status !== 'playing') return { ok: false };
   const map = getMap(state.settings.mapId);
   const tile = map.tiles[tileIndex];
@@ -112,35 +110,23 @@ export function canBuildOnTile(
     return { ok: false };
   }
   if (!ownsFullCountry(state, playerId, tile.countryId)) {
-    return {
-      ok: false,
-      reasonAr: 'يجب امتلاك جميع مدن الدولة أولاً',
-      reasonEn: 'Own all cities of this country first',
-    };
+    return { ok: false, reason: 'Own all cities in this country first' };
   }
   const countryTiles = getCountryTiles(map, tile.countryId);
   if (countryTiles.some((t) => state.properties[t.index]?.mortgaged)) {
-    return {
-      ok: false,
-      reasonAr: 'لا يمكن البناء مع وجود مدينة مرهونة في الدولة',
-      reasonEn: 'Unmortgage all cities in this country first',
-    };
+    return { ok: false, reason: 'Unmortgage all cities in this country first' };
   }
   if (ownership.houses >= 5) {
-    return { ok: false, reasonAr: 'وصلت للحد الأقصى (فندق)', reasonEn: 'Max level (Hotel)' };
+    return { ok: false, reason: 'Max level reached (Hotel)' };
   }
   const cost = tile.houseCost ?? 100;
   if (player.cash < cost) {
-    return { ok: false, reasonAr: 'الرصيد لا يكفي للبناء', reasonEn: 'Not enough cash' };
+    return { ok: false, reason: 'Insufficient cash to build' };
   }
   if (state.settings.evenBuild) {
     const minHouses = Math.min(...countryTiles.map((t) => state.properties[t.index]?.houses ?? 0));
     if (ownership.houses > minHouses) {
-      return {
-        ok: false,
-        reasonAr: 'البناء المتساوي مفعل: طوّر المدن الأخرى أولاً',
-        reasonEn: 'Even build: upgrade other cities in this country first',
-      };
+      return { ok: false, reason: 'Even build rule: upgrade other cities in this country first' };
     }
   }
   return { ok: true };
@@ -187,8 +173,7 @@ export function canUnmortgageTile(state: GameState, playerId: string, tileIndex:
   const player = state.players.find((p) => p.id === playerId);
   const ownership = state.properties[tileIndex];
   if (!tile || !player || !ownership || ownership.ownerId !== playerId || !ownership.mortgaged) return false;
-  const cost = getUnmortgageCost(tile);
-  return player.cash >= cost;
+  return player.cash >= getUnmortgageCost(tile);
 }
 
 export function getUnmortgageCost(tile: TileData): number {
@@ -227,7 +212,6 @@ export function calculateRent(
         state.properties[t.index]?.ownerId === owner.id &&
         !state.properties[t.index]?.mortgaged
     ).length;
-    // User rule: 1 airport = 25, 2 = 50, 3 = 100, 4 = 200
     const airportRents = [0, 25, 50, 100, 200];
     return airportRents[Math.min(4, Math.max(1, ownedAirports))];
   }
@@ -276,15 +260,34 @@ function advanceTurnToNext(state: GameState): GameState {
     };
   }
 
-  let nextIdx = (state.currentTurnIndex + 1) % state.players.length;
+  let working = state;
+  let nextIdx = (working.currentTurnIndex + 1) % working.players.length;
   let guard = 0;
-  while (state.players[nextIdx]?.bankrupt && guard < state.players.length) {
-    nextIdx = (nextIdx + 1) % state.players.length;
-    guard++;
+
+  while (guard < working.players.length * 2) {
+    const candidate = working.players[nextIdx];
+    if (!candidate || candidate.bankrupt) {
+      nextIdx = (nextIdx + 1) % working.players.length;
+      guard++;
+      continue;
+    }
+    if (candidate.skipTurns > 0) {
+      working = {
+        ...working,
+        players: working.players.map((p) =>
+          p.id === candidate.id ? { ...p, skipTurns: p.skipTurns - 1 } : p
+        ),
+      };
+      working = addLog(working, `${candidate.name} is paused and skipped this turn.`, 'warn');
+      nextIdx = (nextIdx + 1) % working.players.length;
+      guard++;
+      continue;
+    }
+    break;
   }
 
   return {
-    ...state,
+    ...working,
     currentTurnIndex: nextIdx,
     phase: 'waiting_roll',
     doublesCount: 0,
@@ -293,25 +296,22 @@ function advanceTurnToNext(state: GameState): GameState {
   };
 }
 
-function sendPlayerToPrison(state: GameState, playerId: string, reasonAr: string, reasonEn: string): GameState {
+function sendPlayerToPrison(state: GameState, playerId: string, reason: string): GameState {
   const map = getMap(state.settings.mapId);
   const prisonIdx = getPrisonIndex(map);
   const player = state.players.find((p) => p.id === playerId);
   if (!player) return state;
 
-  let nextState: GameState = {
+  const nextState: GameState = {
     ...state,
     players: state.players.map((p) =>
-      p.id === playerId
-        ? { ...p, position: prisonIdx, inPrison: true, prisonTurns: 0 }
-        : p
+      p.id === playerId ? { ...p, position: prisonIdx, inPrison: true, prisonTurns: 0 } : p
     ),
     doublesCount: 0,
     canRollAgain: false,
     phase: 'post_roll',
   };
-  nextState = addLog(nextState, `${player.name}: ${reasonAr}`, `${player.name}: ${reasonEn}`, 'bad');
-  return nextState;
+  return addLog(nextState, `${player.name}: ${reason}`, 'bad');
 }
 
 function startAuction(state: GameState, tileIndex: number): GameState {
@@ -321,14 +321,13 @@ function startAuction(state: GameState, tileIndex: number): GameState {
   if (!tile || eligible.length === 0) {
     const next = addLog(
       state,
-      `لا يوجد لاعبون برصيد كافٍ للمزاد على ${tile?.nameAr ?? ''}`,
-      `No players with enough cash to auction ${tile?.nameEn ?? ''}`,
+      `No players with enough cash to auction ${tile?.name ?? ''}`,
       'warn'
     );
     return { ...next, phase: 'post_roll' };
   }
 
-  let next: GameState = {
+  const next: GameState = {
     ...state,
     phase: 'auction',
     auction: {
@@ -340,13 +339,7 @@ function startAuction(state: GameState, tileIndex: number): GameState {
       active: true,
     },
   };
-  next = addLog(
-    next,
-    `بدأ المزاد العلني على ${tile.nameAr}!`,
-    `Auction started for ${tile.nameEn}!`,
-    'special'
-  );
-  return next;
+  return addLog(next, `Auction started for ${tile.name}!`, 'special');
 }
 
 function applyCardEffect(state: GameState, playerId: string, card: GameCard, diceSum: number): GameState {
@@ -360,25 +353,23 @@ function applyCardEffect(state: GameState, playerId: string, card: GameCard, dic
   };
   next = addLog(
     next,
-    `${player.name} سحب بطاقة (${card.deck === 'treasure' ? 'صندوق الكنز' : 'مفاجأة'}): ${card.titleAr}`,
-    `${player.name} drew (${card.deck}): ${card.titleEn}`,
+    `${player.name} drew (${card.deck.toUpperCase()}): ${card.title}`,
     'special'
   );
 
   const act = card.action;
   switch (act.type) {
     case 'ADD_CASH': {
-      next = {
+      return {
         ...next,
         players: next.players.map((p) =>
           p.id === playerId ? { ...p, cash: p.cash + act.amount } : p
         ),
         phase: 'post_roll',
       };
-      return next;
     }
     case 'PAY_CASH': {
-      next = {
+      return {
         ...next,
         players: next.players.map((p) =>
           p.id === playerId ? { ...p, cash: p.cash - act.amount } : p
@@ -386,12 +377,11 @@ function applyCardEffect(state: GameState, playerId: string, card: GameCard, dic
         vacationCash: next.settings.vacationCash ? next.vacationCash + act.amount : next.vacationCash,
         phase: 'post_roll',
       };
-      return next;
     }
     case 'COLLECT_FROM_PLAYERS': {
       const others = next.players.filter((p) => p.id !== playerId && !p.bankrupt);
       const total = others.length * act.amount;
-      next = {
+      return {
         ...next,
         players: next.players.map((p) => {
           if (p.id === playerId) return { ...p, cash: p.cash + total };
@@ -400,12 +390,11 @@ function applyCardEffect(state: GameState, playerId: string, card: GameCard, dic
         }),
         phase: 'post_roll',
       };
-      return next;
     }
     case 'PAY_TO_PLAYERS': {
       const others = next.players.filter((p) => p.id !== playerId && !p.bankrupt);
       const total = others.length * act.amount;
-      next = {
+      return {
         ...next,
         players: next.players.map((p) => {
           if (p.id === playerId) return { ...p, cash: p.cash - total };
@@ -414,20 +403,28 @@ function applyCardEffect(state: GameState, playerId: string, card: GameCard, dic
         }),
         phase: 'post_roll',
       };
-      return next;
+    }
+    case 'SKIP_TURN': {
+      return {
+        ...next,
+        players: next.players.map((p) =>
+          p.id === playerId ? { ...p, skipTurns: p.skipTurns + act.turns } : p
+        ),
+        canRollAgain: false,
+        phase: 'post_roll',
+      };
     }
     case 'GET_OUT_CARD': {
-      next = {
+      return {
         ...next,
         players: next.players.map((p) =>
           p.id === playerId ? { ...p, getOutOfPrisonCards: p.getOutOfPrisonCards + 1 } : p
         ),
         phase: 'post_roll',
       };
-      return next;
     }
     case 'GO_TO_PRISON': {
-      return sendPlayerToPrison(next, playerId, 'دخل السجن بسبب بطاقة!', 'Sent to prison by a card!');
+      return sendPlayerToPrison(next, playerId, 'Sent to prison by a card!');
     }
     case 'REPAIRS': {
       let houses = 0;
@@ -448,12 +445,7 @@ function applyCardEffect(state: GameState, playerId: string, card: GameCard, dic
         phase: 'post_roll',
       };
       if (cost > 0) {
-        next = addLog(
-          next,
-          `${player.name} دفع $${cost} مصاريف صيانة`,
-          `${player.name} paid $${cost} for repairs`,
-          'warn'
-        );
+        next = addLog(next, `${player.name} paid $${cost} for property repairs`, 'warn');
       }
       return next;
     }
@@ -466,20 +458,44 @@ function applyCardEffect(state: GameState, playerId: string, card: GameCard, dic
           p.id === playerId ? { ...p, position: act.tileIndex, cash: p.cash + bonus } : p
         ),
       };
+      if (bonus > 0) {
+        next = addLog(next, `${player.name} reached START and collected $200!`, 'good');
+      }
       if (act.tileIndex === 0) {
         return { ...next, phase: 'post_roll' };
       }
       return resolveLanding(next, playerId, act.tileIndex, diceSum, true);
     }
-    case 'MOVE_REL': {
-      const len = map.tiles.length;
-      const newPos = (player.position + act.steps + len) % len;
+    case 'MOVE_NEAR_START': {
+      const targetIdx = map.tiles.length - 2; // 2 tiles before START
+      const passedStart = targetIdx < player.position;
+      const bonus = passedStart ? 200 : 0;
       next = {
         ...next,
         players: next.players.map((p) =>
-          p.id === playerId ? { ...p, position: newPos } : p
+          p.id === playerId ? { ...p, position: targetIdx, cash: p.cash + bonus } : p
         ),
       };
+      if (bonus > 0) {
+        next = addLog(next, `${player.name} passed START and collected $200!`, 'good');
+      }
+      return resolveLanding(next, playerId, targetIdx, diceSum, true);
+    }
+    case 'MOVE_REL': {
+      const len = map.tiles.length;
+      const raw = player.position + act.steps;
+      const passedStart = act.steps > 0 && raw >= len;
+      const newPos = (raw + len) % len;
+      const bonus = passedStart ? 200 : 0;
+      next = {
+        ...next,
+        players: next.players.map((p) =>
+          p.id === playerId ? { ...p, position: newPos, cash: p.cash + bonus } : p
+        ),
+      };
+      if (bonus > 0) {
+        next = addLog(next, `${player.name} passed START and collected $200!`, 'good');
+      }
       return resolveLanding(next, playerId, newPos, diceSum, true);
     }
     case 'NEAREST_AIRPORT': {
@@ -502,7 +518,7 @@ function applyCardEffect(state: GameState, playerId: string, card: GameCard, dic
         ),
       };
       if (bonus > 0) {
-        next = addLog(next, `${player.name} مر بالبداية واستلم $200`, `${player.name} passed START (+$200)`, 'good');
+        next = addLog(next, `${player.name} passed START (+$200)`, 'good');
       }
       return resolveLanding(next, playerId, target, diceSum, true);
     }
@@ -527,17 +543,12 @@ function resolveLanding(
       return { ...state, phase: 'post_roll' };
     }
     case 'go_to_prison': {
-      return sendPlayerToPrison(
-        state,
-        playerId,
-        'وقف على خانة السجن ودخل السجن!',
-        'Landed on Go to Prison!'
-      );
+      return sendPlayerToPrison(state, playerId, 'Landed on Go to Prison!');
     }
     case 'vacation': {
       if (state.settings.vacationCash && state.vacationCash > 0) {
         const pot = state.vacationCash;
-        let next: GameState = {
+        const next: GameState = {
           ...state,
           vacationCash: 0,
           players: state.players.map((p) =>
@@ -545,36 +556,49 @@ function resolveLanding(
           ),
           phase: 'post_roll',
         };
-        next = addLog(
-          next,
-          `${player.name} حصل على $${pot} من صندوق الإجازة!`,
-          `${player.name} collected $${pot} Vacation Cash!`,
-          'good'
-        );
-        return next;
+        return addLog(next, `${player.name} collected $${pot} Vacation Cash!`, 'good');
       }
       return { ...state, phase: 'post_roll' };
     }
     case 'tax': {
-      let amount = tile.taxAmount ?? 0;
-      if (tile.taxPercent) {
-        amount = player.cash > 0 ? Math.floor((player.cash * tile.taxPercent) / 100) : 0;
+      const outcome =
+        MYSTERY_TAX_OUTCOMES[Math.floor(Math.random() * MYSTERY_TAX_OUTCOMES.length)];
+      let delta = 0;
+      if (outcome.mode === 'percent') {
+        delta = -(player.cash > 0 ? Math.floor((player.cash * outcome.value) / 100) : 0);
+      } else if (outcome.mode === 'flat') {
+        delta = -outcome.value;
+      } else {
+        delta = outcome.value;
       }
-      let next: GameState = {
+
+      const paidToPot = delta < 0 ? Math.abs(delta) : 0;
+      const taxCard: GameCard = {
+        id: outcome.id,
+        deck: 'tax',
+        title: outcome.title,
+        description: outcome.description,
+        action: { type: delta >= 0 ? 'ADD_CASH' : 'PAY_CASH', amount: Math.abs(delta) },
+      };
+
+      const next: GameState = {
         ...state,
         players: state.players.map((p) =>
-          p.id === playerId ? { ...p, cash: p.cash - amount } : p
+          p.id === playerId ? { ...p, cash: p.cash + delta } : p
         ),
-        vacationCash: state.settings.vacationCash ? state.vacationCash + amount : state.vacationCash,
+        vacationCash: state.settings.vacationCash
+          ? state.vacationCash + paidToPot
+          : state.vacationCash,
+        lastCard: { ...taxCard, playerName: player.name, playerId },
         phase: 'post_roll',
       };
-      next = addLog(
+      return addLog(
         next,
-        `${player.name} دفع ضريبة $${amount} (${tile.nameAr})`,
-        `${player.name} paid $${amount} tax (${tile.nameEn})`,
-        'warn'
+        `${player.name} hit Mystery Tax (${outcome.title}): ${
+          delta >= 0 ? `+$${delta}` : `-$${Math.abs(delta)}`
+        }`,
+        delta >= 0 ? 'good' : 'warn'
       );
-      return next;
     }
     case 'treasure':
     case 'surprise': {
@@ -599,8 +623,7 @@ function resolveLanding(
         }
         const next = addLog(
           state,
-          `${player.name} لا يملك $${price} لشراء ${tile.nameAr}`,
-          `${player.name} cannot afford ${tile.nameEn} ($${price})`,
+          `${player.name} cannot afford ${tile.name} ($${price})`,
           'info'
         );
         return { ...next, phase: 'post_roll' };
@@ -617,17 +640,14 @@ function resolveLanding(
 
       const rent = calculateRent(state, tileIndex, diceSum);
       if (rent <= 0) {
-        const reasonAr = ownership.mortgaged
-          ? `${tile.nameAr} مرهونة — لا يوجد إيجار`
-          : `${owner.name} في السجن — لا يوجد إيجار`;
-        const reasonEn = ownership.mortgaged
-          ? `${tile.nameEn} is mortgaged — $0 rent`
+        const reason = ownership.mortgaged
+          ? `${tile.name} is mortgaged — $0 rent`
           : `${owner.name} is in prison — $0 rent`;
-        const next = addLog(state, reasonAr, reasonEn, 'info');
+        const next = addLog(state, reason, 'info');
         return { ...next, phase: 'post_roll' };
       }
 
-      let next: GameState = {
+      const next: GameState = {
         ...state,
         players: state.players.map((p) => {
           if (p.id === playerId) return { ...p, cash: p.cash - rent };
@@ -636,13 +656,11 @@ function resolveLanding(
         }),
         phase: 'post_roll',
       };
-      next = addLog(
+      return addLog(
         next,
-        `${player.name} دفع إيجار $${rent} إلى ${owner.name} (${tile.nameAr})`,
-        `${player.name} paid $${rent} rent to ${owner.name} (${tile.nameEn})`,
+        `${player.name} paid $${rent} rent to ${owner.name} (${tile.name})`,
         'bad'
       );
-      return next;
     }
   }
 }
@@ -680,7 +698,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       if (!actor?.isHost || state.status !== 'lobby') return state;
       if (state.players.length >= state.settings.maxPlayers) return state;
 
-      const botNames = ['أحمد (بوت)', 'سارة (بوت)', 'كريم (بوت)', 'نور (بوت)', 'يوسف (بوت)', 'ليلى (بوت)', 'عمر (بوت)'];
+      const botNames = ['Bot Alex', 'Bot Sara', 'Bot Karim', 'Bot Noor', 'Bot Omar', 'Bot Leo', 'Bot Maya'];
       const usedColors = new Set(state.players.map((p) => p.colorId));
       const palette = ['sky', 'gold', 'teal', 'orange', 'pink', 'lime', 'cyan', 'red', 'green', 'blue'];
       const colorId = palette.find((c) => !usedColors.has(c)) ?? palette[state.players.length % palette.length];
@@ -696,16 +714,12 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         position: 0,
         inPrison: false,
         prisonTurns: 0,
+        skipTurns: 0,
         getOutOfPrisonCards: 0,
         bankrupt: false,
       };
       return bump(
-        addLog(
-          { ...state, players: [...state.players, botPlayer] },
-          `انضم ${botPlayer.name} إلى الغرفة`,
-          `${botPlayer.name} joined the room`,
-          'info'
-        )
+        addLog({ ...state, players: [...state.players, botPlayer] }, `${botPlayer.name} joined the room`, 'info')
       );
     }
 
@@ -713,7 +727,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       const actor = state.players.find((p) => p.id === action.playerId);
       if (!actor?.isHost || state.status !== 'lobby') return state;
       if (state.players.length >= state.settings.maxPlayers) return state;
-      const cleanName = action.name.trim().slice(0, 18) || `لاعب ${state.players.length + 1}`;
+      const cleanName = action.name.trim().slice(0, 18) || `Player ${state.players.length + 1}`;
       const localPlayer: Player = {
         id: makeId('local'),
         name: cleanName,
@@ -726,16 +740,12 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         position: 0,
         inPrison: false,
         prisonTurns: 0,
+        skipTurns: 0,
         getOutOfPrisonCards: 0,
         bankrupt: false,
       };
       return bump(
-        addLog(
-          { ...state, players: [...state.players, localPlayer] },
-          `تمت إضافة اللاعب المحلي ${localPlayer.name}`,
-          `Added local player ${localPlayer.name}`,
-          'info'
-        )
+        addLog({ ...state, players: [...state.players, localPlayer] }, `Added local player ${localPlayer.name}`, 'info')
       );
     }
 
@@ -758,6 +768,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         position: 0,
         inPrison: false,
         prisonTurns: 0,
+        skipTurns: 0,
         getOutOfPrisonCards: 0,
         bankrupt: false,
       }));
@@ -771,6 +782,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         currentTurnIndex: 0,
         phase: 'waiting_roll',
         dice: [1, 1],
+        rollSeq: 0,
         doublesCount: 0,
         canRollAgain: false,
         properties: {},
@@ -781,12 +793,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         winnerId: null,
       };
       return bump(
-        addLog(
-          next,
-          `بدأت لعبة بنك الحظ! الدور الأول لـ ${ordered[0].name}`,
-          `Bank Al-Haz started! First turn: ${ordered[0].name}`,
-          'special'
-        )
+        addLog(next, `Game started! First turn: ${ordered[0].name}`, 'special')
       );
     }
 
@@ -808,6 +815,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       let next: GameState = {
         ...state,
         dice: [d1, d2],
+        rollSeq: state.rollSeq + 1,
         canRollAgain: false,
         lastCard: null,
       };
@@ -826,12 +834,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
             doublesCount: 0,
             canRollAgain: false,
           };
-          next = addLog(
-            next,
-            `${current.name} رمى دبل (${d1}+${d2}) وخرج من السجن!`,
-            `${current.name} rolled doubles (${d1}+${d2}) and escaped prison!`,
-            'good'
-          );
+          next = addLog(next, `${current.name} rolled doubles (${d1}+${d2}) and escaped prison!`, 'good');
           return bump(resolveLanding(next, current.id, newPos, sum));
         }
 
@@ -849,7 +852,6 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           };
           next = addLog(
             next,
-            `${current.name} رمى (${d1}+${d2}) ودفع $50 غرامة بعد 3 محاولات وخرج من السجن`,
             `${current.name} rolled (${d1}+${d2}), paid $50 fine after 3 turns, and left prison`,
             'warn'
           );
@@ -863,25 +865,16 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           ),
           phase: 'post_roll',
         };
-        next = addLog(
-          next,
-          `${current.name} رمى (${d1}+${d2}) وبقي في السجن (محاولة ${attempts}/3)`,
-          `${current.name} rolled (${d1}+${d2}) and stays in prison (${attempts}/3)`,
-          'info'
+        return bump(
+          addLog(next, `${current.name} rolled (${d1}+${d2}) and stays in prison (${attempts}/3)`, 'info')
         );
-        return bump(next);
       }
 
       // Normal Roll
       const newDoubles = isDoubles ? state.doublesCount + 1 : 0;
       if (newDoubles >= 3) {
         return bump(
-          sendPlayerToPrison(
-            next,
-            current.id,
-            `رمى دبل 3 مرات متتالية (${d1}+${d2}) ودخل السجن!`,
-            `Rolled 3 consecutive doubles (${d1}+${d2}) -> Go to Prison!`
-          )
+          sendPlayerToPrison(next, current.id, `Rolled 3 consecutive doubles (${d1}+${d2}) -> Go to Prison!`)
         );
       }
 
@@ -904,16 +897,14 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       const targetTile = map.tiles[newPos];
       next = addLog(
         next,
-        `${current.name} رمى ${d1}+${d2}=${sum}${isDoubles ? ' (دبل!)' : ''} وتقدم إلى ${targetTile.nameAr}`,
-        `${current.name} rolled ${d1}+${d2}=${sum}${isDoubles ? ' (Doubles!)' : ''} -> ${targetTile.nameEn}`,
+        `${current.name} rolled ${d1}+${d2}=${sum}${isDoubles ? ' (Doubles!)' : ''} -> ${targetTile.name}`,
         'info'
       );
 
       if (passedStart) {
         next = addLog(
           next,
-          `${current.name} مرّ بنقطة البداية واستلم $200!`,
-          `${current.name} passed START and collected $200!`,
+          `${current.name} completed a lap and passed START (+$200)!`,
           'good'
         );
       }
@@ -934,14 +925,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         ),
         vacationCash: state.settings.vacationCash ? state.vacationCash + 50 : state.vacationCash,
       };
-      return bump(
-        addLog(
-          next,
-          `${current.name} دفع $50 وخرج من السجن!`,
-          `${current.name} paid $50 fine and left prison!`,
-          'good'
-        )
-      );
+      return bump(addLog(next, `${current.name} paid $50 fine and left prison!`, 'good'));
     }
 
     case 'USE_JAIL_CARD': {
@@ -963,14 +947,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
             : p
         ),
       };
-      return bump(
-        addLog(
-          next,
-          `${current.name} استخدم بطاقة الخروج المجاني من السجن!`,
-          `${current.name} used a Get Out of Prison Free card!`,
-          'good'
-        )
-      );
+      return bump(addLog(next, `${current.name} used a Get Out of Prison Free card!`, 'good'));
     }
 
     case 'BUY_PROPERTY': {
@@ -993,14 +970,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         },
         phase: 'post_roll',
       };
-      return bump(
-        addLog(
-          next,
-          `${current.name} اشترى ${tile.nameAr} مقابل $${price}`,
-          `${current.name} bought ${tile.nameEn} for $${price}`,
-          'good'
-        )
-      );
+      return bump(addLog(next, `${current.name} bought ${tile.name} for $${price}`, 'good'));
     }
 
     case 'SKIP_PROPERTY': {
@@ -1013,12 +983,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         return bump(startAuction(state, current.position));
       }
       return bump(
-        addLog(
-          { ...state, phase: 'post_roll' },
-          `${current.name} تخطى شراء ${tile?.nameAr ?? ''}`,
-          `${current.name} skipped buying ${tile?.nameEn ?? ''}`,
-          'info'
-        )
+        addLog({ ...state, phase: 'post_roll' }, `${current.name} left ${tile?.name ?? ''} unbought`, 'info')
       );
     }
 
@@ -1039,14 +1004,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           endsAt: Date.now() + 10000,
         },
       };
-      return bump(
-        addLog(
-          next,
-          `${bidder.name} زايد بمبلغ $${action.amount}`,
-          `${bidder.name} bid $${action.amount}`,
-          'info'
-        )
-      );
+      return bump(addLog(next, `${bidder.name} bid $${action.amount}`, 'info'));
     }
 
     case 'PASS_AUCTION': {
@@ -1059,7 +1017,6 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       const remaining = activePlayers.filter(
         (p) => !updatedPassed.includes(p.id) && p.cash >= Math.max(10, state.auction!.currentBid + 10)
       );
-      // Also check if only highestBidder remains and everyone else passed
       const nonPassed = activePlayers.filter((p) => !updatedPassed.includes(p.id));
       const nextAuctionState: GameState = {
         ...state,
@@ -1071,7 +1028,13 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
       if (
         nonPassed.length === 0 ||
-        (state.auction.highestBidderId && remaining.filter((p) => p.id !== state.auction!.highestBidderId).length === 0 && nonPassed.every((p) => p.id === state.auction!.highestBidderId || p.cash < state.auction!.currentBid + 10))
+        (state.auction.highestBidderId &&
+          remaining.filter((p) => p.id !== state.auction!.highestBidderId).length === 0 &&
+          nonPassed.every(
+            (p) =>
+              p.id === state.auction!.highestBidderId ||
+              p.cash < state.auction!.currentBid + 10
+          ))
       ) {
         return reduceGameState(nextAuctionState, { type: 'FINALIZE_AUCTION' });
       }
@@ -1101,8 +1064,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         return bump(
           addLog(
             next,
-            `فاز ${winner?.name ?? ''} بالمزاد على ${tile?.nameAr ?? ''} بمبلغ $${currentBid}!`,
-            `${winner?.name ?? ''} won the auction for ${tile?.nameEn ?? ''} at $${currentBid}!`,
+            `${winner?.name ?? ''} won the auction for ${tile?.name ?? ''} at $${currentBid}!`,
             'good'
           )
         );
@@ -1111,8 +1073,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       return bump(
         addLog(
           { ...state, auction: null, phase: 'post_roll' },
-          `انتهى المزاد على ${tile?.nameAr ?? ''} دون شراء`,
-          `Auction for ${tile?.nameEn ?? ''} ended with no bids`,
+          `Auction for ${tile?.name ?? ''} ended with no bids`,
           'info'
         )
       );
@@ -1125,8 +1086,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       const tile = map.tiles[action.tileIndex];
       const cost = tile.houseCost ?? 100;
       const player = state.players.find((p) => p.id === action.playerId)!;
-      const curHouses = state.properties[action.tileIndex].houses;
-      const newHouses = curHouses + 1;
+      const newHouses = state.properties[action.tileIndex].houses + 1;
 
       const next: GameState = {
         ...state,
@@ -1144,8 +1104,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       return bump(
         addLog(
           next,
-          `${player.name} بنى ${newHouses === 5 ? 'فندقاً' : `منزلاً (${newHouses})`} في ${tile.nameAr} بـ $${cost}`,
-          `${player.name} built ${newHouses === 5 ? 'a Hotel' : `house #${newHouses}`} in ${tile.nameEn} ($${cost})`,
+          `${player.name} built ${newHouses === 5 ? 'a Hotel' : `house #${newHouses}`} in ${tile.name} ($${cost})`,
           'good'
         )
       );
@@ -1173,12 +1132,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         },
       };
       return bump(
-        addLog(
-          next,
-          `${player.name} باع مبنى في ${tile.nameAr} واستلم $${refund}`,
-          `${player.name} sold a building in ${tile.nameEn} (+$${refund})`,
-          'warn'
-        )
+        addLog(next, `${player.name} sold a building in ${tile.name} (+$${refund})`, 'warn')
       );
     }
 
@@ -1203,12 +1157,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         },
       };
       return bump(
-        addLog(
-          next,
-          `${player.name} رهن ${tile.nameAr} مقابل $${cashGain}`,
-          `${player.name} mortgaged ${tile.nameEn} for $${cashGain}`,
-          'warn'
-        )
+        addLog(next, `${player.name} mortgaged ${tile.name} for $${cashGain}`, 'warn')
       );
     }
 
@@ -1233,12 +1182,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         },
       };
       return bump(
-        addLog(
-          next,
-          `${player.name} فك رهن ${tile.nameAr} مقابل $${cost}`,
-          `${player.name} unmortgaged ${tile.nameEn} for $${cost}`,
-          'good'
-        )
+        addLog(next, `${player.name} unmortgaged ${tile.name} for $${cost}`, 'good')
       );
     }
 
@@ -1274,12 +1218,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       };
 
       return bump(
-        addLog(
-          { ...state, pendingTrade: trade },
-          `${from.name} أرسل عرض تبادل إلى ${to.name}`,
-          `${from.name} sent a trade offer to ${to.name}`,
-          'special'
-        )
+        addLog({ ...state, pendingTrade: trade }, `${from.name} sent a trade offer to ${to.name}`, 'special')
       );
     }
 
@@ -1294,24 +1233,13 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
       if (!action.accept) {
         return bump(
-          addLog(
-            { ...state, pendingTrade: null },
-            `${to.name} رفض عرض التبادل من ${from.name}`,
-            `${to.name} declined ${from.name}'s trade offer`,
-            'info'
-          )
+          addLog({ ...state, pendingTrade: null }, `${to.name} declined ${from.name}'s trade offer`, 'info')
         );
       }
 
-      // Verify cash still valid
       if (trade.offerCash > Math.max(0, from.cash) || trade.requestCash > Math.max(0, to.cash)) {
         return bump(
-          addLog(
-            { ...state, pendingTrade: null },
-            `تعذر إتمام الصفقة لعدم كفاية الرصيد`,
-            `Trade cancelled due to insufficient funds`,
-            'warn'
-          )
+          addLog({ ...state, pendingTrade: null }, `Trade cancelled due to insufficient funds`, 'warn')
         );
       }
 
@@ -1342,12 +1270,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         pendingTrade: null,
       };
       return bump(
-        addLog(
-          next,
-          `تمت الصفقة بنجاح بين ${from.name} و ${to.name}!`,
-          `Trade completed between ${from.name} and ${to.name}!`,
-          'good'
-        )
+        addLog(next, `Trade completed between ${from.name} and ${to.name}!`, 'good')
       );
     }
 
@@ -1356,13 +1279,12 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       const current = state.players[state.currentTurnIndex];
       if (!current || current.id !== action.playerId) return state;
       if (state.phase !== 'post_roll') return state;
-      // If player can roll again due to doubles, allow ending or rolling — if they explicitly click End Turn, pass turn
       const next = advanceTurnToNext(state);
       const nextPlayer = next.players[next.currentTurnIndex];
       return bump(
         next.status === 'finished'
-          ? addLog(next, `انتهت اللعبة! الفائز هو ${nextPlayer?.name ?? ''}!`, `Game Over! Winner: ${nextPlayer?.name ?? ''}!`, 'special')
-          : addLog(next, `الآن دور ${nextPlayer.name}`, `Now ${nextPlayer.name}'s turn`, 'info')
+          ? addLog(next, `Game Over! Winner: ${nextPlayer?.name ?? ''}!`, 'special')
+          : addLog(next, `Now ${nextPlayer.name}'s turn`, 'info')
       );
     }
 
@@ -1385,12 +1307,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         ),
         properties: updatedProps,
       };
-      next = addLog(
-        next,
-        `أعلن ${target.name} إفلاسه وخرج من المنافسة!`,
-        `${target.name} declared bankruptcy!`,
-        'bad'
-      );
+      next = addLog(next, `${target.name} declared bankruptcy!`, 'bad');
 
       if (next.players[next.currentTurnIndex]?.id === target.id) {
         next = advanceTurnToNext(next);
@@ -1445,6 +1362,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           position: 0,
           inPrison: false,
           prisonTurns: 0,
+          skipTurns: 0,
           getOutOfPrisonCards: 0,
           bankrupt: false,
         })),
