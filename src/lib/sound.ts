@@ -67,7 +67,19 @@ class SoundEngine {
   }
 
   playBid() {
-    this.tone(740, 0.09, 'sine', 0.07);
+    // Crisp wooden tap + warm rising two-note bell chime
+    this.tone(240, 0.045, 'triangle', 0.08, 0);
+    this.tone(783.99, 0.09, 'sine', 0.065, 0.02); // G5
+    this.tone(1046.5, 0.14, 'triangle', 0.055, 0.065); // C6
+  }
+
+  playAuctionWon() {
+    // Double gavel tap + winning chord
+    this.tone(220, 0.055, 'triangle', 0.09, 0);
+    this.tone(220, 0.055, 'triangle', 0.09, 0.08);
+    this.tone(523.25, 0.14, 'triangle', 0.075, 0.16);
+    this.tone(659.25, 0.16, 'triangle', 0.075, 0.22);
+    this.tone(783.99, 0.22, 'sine', 0.08, 0.28);
   }
 
   playWin() {

@@ -119,7 +119,9 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       });
     } else if (prevVersionRef.current !== 0 && gameState.version !== prevVersionRef.current) {
       const latestLog = gameState.logs[0];
-      if (latestLog?.text.includes('built')) {
+      if (latestLog?.text.includes('won the auction')) {
+        soundFX.playAuctionWon();
+      } else if (latestLog?.text.includes('built')) {
         soundFX.playBuild();
       } else if (latestLog?.text.includes('prison') || latestLog?.text.includes('Prison')) {
         soundFX.playPrison();
