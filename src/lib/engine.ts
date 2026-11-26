@@ -27,7 +27,15 @@ export const DEFAULT_SETTINGS: GameSettings = {
   randomizeOrder: true,
 };
 
-function makeId(prefix = 'id'): string {
+function deterministicPick<T>(items: T[], seed: number): T {
+  const hash = Math.abs((seed * 2654435761) >>> 0);
+  return items[hash % items.length];
+}
+
+function makeId(prefix = 'id', seed?: number): string {
+  if (seed !== undefined) {
+    return `${prefix}-${((seed * 2654435761) >>> 0).toString(36)}`;
+  }
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
@@ -37,7 +45,7 @@ function addLog(
   tone: LogEntry['tone'] = 'info'
 ): GameState {
   const entry: LogEntry = {
-    id: makeId('log'),
+    id: makeId('log', state.version * 31 + state.logs.length + text.length),
     timestamp: Date.now(),
     text,
     tone,
@@ -587,8 +595,10 @@ function resolveLanding(
       return { ...state, phase: 'post_roll' };
     }
     case 'tax': {
-      const outcome =
-        MYSTERY_TAX_OUTCOMES[Math.floor(Math.random() * MYSTERY_TAX_OUTCOMES.length)];
+      const outcome = deterministicPick(
+        MYSTERY_TAX_OUTCOMES,
+        state.version * 13 + state.rollSeq * 7 + diceSum + tileIndex
+      );
       let delta = 0;
       if (outcome.mode === 'percent') {
         delta = -(player.cash > 0 ? Math.floor((player.cash * outcome.value) / 100) : 0);
@@ -632,7 +642,10 @@ function resolveLanding(
         return { ...state, phase: 'post_roll' };
       }
       const deck = tile.type === 'treasure' ? TREASURE_CARDS : SURPRISE_CARDS;
-      const card = deck[Math.floor(Math.random() * deck.length)];
+      const card = deterministicPick(
+        deck,
+        state.version * 17 + state.rollSeq * 11 + diceSum + tileIndex
+      );
       return applyCardEffect(state, playerId, card, diceSum);
     }
     case 'property':
@@ -755,7 +768,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       if (state.players.length >= state.settings.maxPlayers) return state;
       const cleanName = action.name.trim().slice(0, 18) || `Player ${state.players.length + 1}`;
       const localPlayer: Player = {
-        id: makeId('local'),
+        id: makeId('local', state.version + state.players.length),
         name: cleanName,
         colorId: action.colorId,
         isHost: false,
@@ -772,6 +785,40 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       };
       return bump(
         addLog({ ...state, players: [...state.players, localPlayer] }, `Added local player ${localPlayer.name}`, 'info')
+      );
+    }
+
+    case 'JOIN_PLAYER': {
+      const existing = state.players.find((p) => p.id === action.player.id);
+      if (existing) {
+        if (existing.connected) return state;
+        return bump({
+          ...state,
+          players: state.players.map((p) =>
+            p.id === existing.id ? { ...p, connected: true } : p
+          ),
+        });
+      }
+      if (state.status !== 'lobby' || state.players.length >= state.settings.maxPlayers) {
+        return state;
+      }
+      const newPlayer: Player = {
+        id: action.player.id,
+        name: action.player.name.trim().slice(0, 18) || `Player ${state.players.length + 1}`,
+        colorId: action.player.colorId || 'gold',
+        isHost: false,
+        isBot: false,
+        connected: true,
+        cash: state.settings.startingCash,
+        position: 0,
+        inPrison: false,
+        prisonTurns: 0,
+        skipTurns: 0,
+        getOutOfPrisonCards: 0,
+        bankrupt: false,
+      };
+      return bump(
+        addLog({ ...state, players: [...state.players, newPlayer] }, `${newPlayer.name} joined the room`, 'good')
       );
     }
 
@@ -798,8 +845,14 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         getOutOfPrisonCards: 0,
         bankrupt: false,
       }));
-      if (state.settings.randomizeOrder) {
-        ordered = [...ordered].sort(() => Math.random() - 0.5);
+      if (action.shuffledIds && action.shuffledIds.length === ordered.length) {
+        const byId = new Map(ordered.map((p) => [p.id, p]));
+        const reordered = action.shuffledIds
+          .map((id) => byId.get(id))
+          .filter((p): p is Player => Boolean(p));
+        if (reordered.length === ordered.length) ordered = reordered;
+      } else if (state.settings.randomizeOrder) {
+        ordered = [...ordered].sort((a, b) => a.id.localeCompare(b.id));
       }
       const next: GameState = {
         ...state,
@@ -832,8 +885,8 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         return state;
       }
 
-      const d1 = Math.floor(Math.random() * 6) + 1;
-      const d2 = Math.floor(Math.random() * 6) + 1;
+      const d1 = action.rolledDice?.[0] ?? (((state.version + 1) % 6) + 1);
+      const d2 = action.rolledDice?.[1] ?? (((state.rollSeq + 3) % 6) + 1);
       const sum = d1 + d2;
       const isDoubles = d1 === d2;
       const map = getMap(state.settings.mapId);
@@ -1082,6 +1135,9 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
     case 'FINALIZE_AUCTION': {
       if (state.phase !== 'auction' || !state.auction) return state;
+      if (action.expectedVersion !== undefined && state.version !== action.expectedVersion) {
+        return state;
+      }
       const { tileIndex, currentBid, highestBidderId } = state.auction;
       const map = getMap(state.settings.mapId);
       const tile = map.tiles[tileIndex];
@@ -1352,6 +1408,9 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
     case 'TURN_TIMEOUT': {
       if (state.status !== 'playing' || state.phase === 'auction' || state.phase === 'game_over') {
+        return state;
+      }
+      if (action.expectedVersion !== undefined && state.version !== action.expectedVersion) {
         return state;
       }
       const current = state.players[state.currentTurnIndex];

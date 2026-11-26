@@ -192,16 +192,17 @@ export type GameAction =
   | { type: 'UPDATE_APPEARANCE'; playerId: string; name?: string; colorId?: string }
   | { type: 'ADD_BOT'; playerId: string }
   | { type: 'ADD_LOCAL_PLAYER'; playerId: string; name: string; colorId: string }
+  | { type: 'JOIN_PLAYER'; player: { id: string; name: string; colorId: string } }
   | { type: 'REMOVE_PLAYER'; playerId: string; targetId: string }
-  | { type: 'START_GAME'; playerId: string }
-  | { type: 'ROLL_DICE'; playerId: string }
+  | { type: 'START_GAME'; playerId: string; shuffledIds?: string[] }
+  | { type: 'ROLL_DICE'; playerId: string; rolledDice?: [number, number] }
   | { type: 'PAY_JAIL_FINE'; playerId: string }
   | { type: 'USE_JAIL_CARD'; playerId: string }
   | { type: 'BUY_PROPERTY'; playerId: string }
   | { type: 'SKIP_PROPERTY'; playerId: string }
   | { type: 'PLACE_BID'; playerId: string; amount: number }
   | { type: 'PASS_AUCTION'; playerId: string }
-  | { type: 'FINALIZE_AUCTION' }
+  | { type: 'FINALIZE_AUCTION'; expectedVersion?: number }
   | { type: 'BUILD_HOUSE'; playerId: string; tileIndex: number }
   | { type: 'SELL_HOUSE'; playerId: string; tileIndex: number }
   | { type: 'SELL_PROPERTY'; playerId: string; tileIndex: number }
@@ -210,7 +211,7 @@ export type GameAction =
   | { type: 'PROPOSE_TRADE'; playerId: string; offer: Omit<TradeOffer, 'id' | 'status' | 'createdAt'> }
   | { type: 'RESPOND_TRADE'; playerId: string; tradeId: string; accept: boolean }
   | { type: 'END_TURN'; playerId: string }
-  | { type: 'TURN_TIMEOUT' }
+  | { type: 'TURN_TIMEOUT'; expectedVersion?: number }
   | { type: 'TRANSFER_HOST'; newHostId: string; disconnectedId?: string }
   | { type: 'DECLARE_BANKRUPTCY'; playerId: string }
   | { type: 'DISMISS_CARD'; playerId: string }
