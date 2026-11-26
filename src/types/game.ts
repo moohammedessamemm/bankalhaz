@@ -175,6 +175,7 @@ export interface GameState {
   rollSeq: number;
   doublesCount: number;
   canRollAgain: boolean;
+  turnEndsAt: number | null;
   properties: Record<number, PropertyOwnership>;
   vacationCash: number;
   auction: AuctionState | null;
@@ -209,6 +210,8 @@ export type GameAction =
   | { type: 'PROPOSE_TRADE'; playerId: string; offer: Omit<TradeOffer, 'id' | 'status' | 'createdAt'> }
   | { type: 'RESPOND_TRADE'; playerId: string; tradeId: string; accept: boolean }
   | { type: 'END_TURN'; playerId: string }
+  | { type: 'TURN_TIMEOUT' }
+  | { type: 'TRANSFER_HOST'; newHostId: string; disconnectedId?: string }
   | { type: 'DECLARE_BANKRUPTCY'; playerId: string }
   | { type: 'DISMISS_CARD'; playerId: string }
   | { type: 'SEND_CHAT'; playerId: string; text: string }

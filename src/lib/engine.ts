@@ -60,6 +60,7 @@ export function createInitialGameState(roomCode: string, hostPlayer: Player): Ga
     rollSeq: 0,
     doublesCount: 0,
     canRollAgain: false,
+    turnEndsAt: null,
     properties: {},
     vacationCash: 0,
     auction: null,
@@ -279,6 +280,7 @@ function advanceTurnToNext(state: GameState): GameState {
       winnerId: winner?.id ?? null,
       canRollAgain: false,
       doublesCount: 0,
+      turnEndsAt: null,
     };
   }
 
@@ -314,6 +316,7 @@ function advanceTurnToNext(state: GameState): GameState {
     phase: 'waiting_roll',
     doublesCount: 0,
     canRollAgain: false,
+    turnEndsAt: Date.now() + 30000,
     auction: null,
   };
 }
@@ -808,6 +811,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         rollSeq: 0,
         doublesCount: 0,
         canRollAgain: false,
+        turnEndsAt: Date.now() + 30000,
         properties: {},
         vacationCash: 0,
         auction: null,
@@ -840,6 +844,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         dice: [d1, d2],
         rollSeq: state.rollSeq + 1,
         canRollAgain: false,
+        turnEndsAt: Date.now() + 30000,
         lastCard: null,
       };
 
@@ -991,6 +996,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
           ...state.properties,
           [tile.index]: { ownerId: current.id, houses: 0, mortgaged: false },
         },
+        turnEndsAt: Date.now() + 30000,
         phase: 'post_roll',
       };
       return bump(addLog(next, `${current.name} bought ${tile.name} for $${price}`, 'good'));
@@ -1092,6 +1098,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
             [tileIndex]: { ownerId: highestBidderId, houses: 0, mortgaged: false },
           },
           auction: null,
+          turnEndsAt: Date.now() + 30000,
           phase: 'post_roll',
         };
         return bump(
@@ -1105,7 +1112,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
       return bump(
         addLog(
-          { ...state, auction: null, phase: 'post_roll' },
+          { ...state, auction: null, turnEndsAt: Date.now() + 30000, phase: 'post_roll' },
           `Auction for ${tile?.name ?? ''} ended with no bids`,
           'info'
         )
@@ -1343,6 +1350,41 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       );
     }
 
+    case 'TURN_TIMEOUT': {
+      if (state.status !== 'playing' || state.phase === 'auction' || state.phase === 'game_over') {
+        return state;
+      }
+      const current = state.players[state.currentTurnIndex];
+      if (!current) return state;
+      const logged = addLog(
+        state,
+        `${current.name} ran out of time (30s) — Turn auto-ended!`,
+        'warn'
+      );
+      const next = advanceTurnToNext(logged);
+      const nextPlayer = next.players[next.currentTurnIndex];
+      return bump(
+        next.status === 'finished'
+          ? addLog(next, `Game Over! Winner: ${nextPlayer?.name ?? ''}!`, 'special')
+          : addLog(next, `Now ${nextPlayer.name}'s turn`, 'info')
+      );
+    }
+
+    case 'TRANSFER_HOST': {
+      const target = state.players.find((p) => p.id === action.newHostId);
+      if (!target || target.isBot || target.isLocal) return state;
+      if (target.isHost && !action.disconnectedId) return state;
+      const next: GameState = {
+        ...state,
+        players: state.players.map((p) => ({
+          ...p,
+          isHost: p.id === action.newHostId,
+          connected: action.disconnectedId === p.id ? false : p.id === action.newHostId ? true : p.connected,
+        })),
+      };
+      return bump(addLog(next, `${target.name} is now managing the room`, 'special'));
+    }
+
     case 'DECLARE_BANKRUPTCY': {
       if (state.status !== 'playing') return state;
       const target = state.players.find((p) => p.id === action.playerId);
@@ -1426,6 +1468,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         auction: null,
         pendingTrade: null,
         lastCard: null,
+        turnEndsAt: null,
         winnerId: null,
       });
     }

@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import {
   Archive,
   Building2,
@@ -84,6 +85,24 @@ export function GameBoard({
 
   const currentTile = currentPlayer ? map.tiles[currentPlayer.position] : null;
   const winner = state.winnerId ? state.players.find((p) => p.id === state.winnerId) : null;
+
+  const [turnSecsLeft, setTurnSecsLeft] = useState(30);
+  const [turnPct, setTurnPct] = useState(100);
+
+  useEffect(() => {
+    if (state.status !== 'playing' || !state.turnEndsAt || state.phase === 'auction') return;
+    let rafId = 0;
+    const tick = () => {
+      const rem = Math.max(0, (state.turnEndsAt ?? 0) - Date.now());
+      setTurnSecsLeft(Math.ceil(rem / 1000));
+      setTurnPct(Math.min(100, (rem / 30000) * 100));
+      if (rem > 0) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [state.status, state.turnEndsAt, state.phase]);
 
   return (
     <div className="relative w-full h-[640px] sm:h-[740px] lg:h-[calc(100vh-70px)] rounded-2xl border border-sky-400/25 bg-[#071128] p-1.5 shadow-[0_24px_80px_rgba(2,10,35,0.9)] select-none">
@@ -468,14 +487,42 @@ export function GameBoard({
                 <div className="flex items-center justify-center gap-2">
                   <PlayerAvatar colorId={currentPlayer.colorId} size="sm" active />
                   <div className="text-left">
-                    <div className="text-xs sm:text-sm font-extrabold text-white">
-                      {EN.turnOf} {currentPlayer.name}
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-white">
+                      <span>
+                        {EN.turnOf} {currentPlayer.name}
+                      </span>
+                      {state.turnEndsAt && state.phase !== 'auction' && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            turnSecsLeft <= 7
+                              ? 'bg-rose-500/25 text-rose-300 animate-pulse'
+                              : 'bg-sky-500/20 text-sky-200'
+                          }`}
+                        >
+                          {turnSecsLeft}s
+                        </span>
+                      )}
                     </div>
                     {currentTile && (
                       <div className="text-[11px] text-sky-300/80">{currentTile.name}</div>
                     )}
                   </div>
                 </div>
+
+                {state.turnEndsAt && state.phase !== 'auction' && (
+                  <div className="mx-auto h-1 w-44 overflow-hidden rounded-full bg-[#0a1938]">
+                    <div
+                      style={{ width: `${turnPct}%` }}
+                      className={`h-full transition-[background-color] duration-200 ${
+                        turnSecsLeft <= 7
+                          ? 'bg-rose-500'
+                          : turnSecsLeft <= 15
+                            ? 'bg-amber-400'
+                            : 'bg-sky-400'
+                      }`}
+                    />
+                  </div>
+                )}
 
                 {activeControlId && !hoppingPlayerId && (
                   <div className="flex flex-wrap items-center justify-center gap-2">
