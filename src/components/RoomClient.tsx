@@ -89,7 +89,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
     return () => cancelAnimationFrame(raf);
   }, [isHostIntent]);
 
-  const { gameState, connStatus, errorMsg, isHostMode, dispatch } = useRoomSync({
+  const { gameState, connStatus, errorMsg, isHostMode, dispatch, retryConnection } = useRoomSync({
     roomCode,
     playerId: identity?.id ?? '',
     playerName: identity?.name ?? '',
@@ -226,15 +226,25 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   if (!gameState || !identity) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center">
-        <div className="w-12 h-12 rounded-full border-4 border-sky-500/30 border-t-sky-400 animate-spin" />
-        <p className="text-sm font-bold text-sky-200">{errorMsg || EN.connecting}</p>
+        {!errorMsg && (
+          <div className="w-12 h-12 rounded-full border-4 border-sky-500/30 border-t-sky-400 animate-spin" />
+        )}
+        <p className="text-sm font-bold text-sky-200 max-w-sm">{errorMsg || EN.connecting}</p>
         {errorMsg && (
-          <Link
-            href="/"
-            className="rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2 text-xs font-bold text-white"
-          >
-            {EN.leaveRoom}
-          </Link>
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={retryConnection}
+              className="rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+            >
+              Retry
+            </button>
+            <Link
+              href="/"
+              className="rounded-xl border border-sky-400/30 bg-[#0f2046] hover:bg-[#173066] px-4 py-2 text-xs font-bold text-slate-200"
+            >
+              {EN.leaveRoom}
+            </Link>
+          </div>
         )}
       </div>
     );

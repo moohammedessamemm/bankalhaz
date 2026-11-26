@@ -1,17 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type Peer from 'peerjs';
-import type { DataConnection } from 'peerjs';
+import type { MqttClient } from 'mqtt';
 import { computeBotAction } from '@/lib/bot';
 import { createInitialGameState, reduceGameState } from '@/lib/engine';
 import { GameAction, GameState, Player } from '@/types/game';
 
-type WireMessage =
+type WireToHost =
   | { type: 'JOIN'; player: { id: string; name: string; colorId: string } }
+  | { type: 'ACTION'; action: GameAction };
+
+type WireFromHost =
   | { type: 'STATE_SYNC'; state: GameState }
-  | { type: 'ACTION'; action: GameAction }
-  | { type: 'ERROR'; message: string };
+  | { type: 'EVENT_ERROR'; targetPlayerId: string; message: string };
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'local' | 'error';
 
@@ -24,9 +25,19 @@ interface UseRoomSyncOptions {
 }
 
 const STORAGE_PREFIX = 'bankalhaz_room_';
+const BROKERS = [
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://broker.emqx.io:8084/mqtt',
+];
 
-function hostPeerId(roomCode: string): string {
-  return `bankalhaz-v1-room-${roomCode.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+function topicsFor(roomCode: string) {
+  const clean = roomCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const base = `bankalhaz/v2/room/${clean}`;
+  return {
+    state: `${base}/state`,
+    events: `${base}/events`,
+    toHost: `${base}/to-host`,
+  };
 }
 
 export function useRoomSync({
@@ -40,29 +51,44 @@ export function useRoomSync({
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('connecting');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isHostMode, setIsHostMode] = useState(isHostIntent);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const stateRef = useRef<GameState | null>(null);
-  const peerRef = useRef<Peer | null>(null);
-  const guestConnsRef = useRef<Map<string, DataConnection>>(new Map());
-  const hostConnRef = useRef<DataConnection | null>(null);
+  const clientRef = useRef<MqttClient | null>(null);
+  const topicsRef = useRef(topicsFor(roomCode));
+  const joinedRef = useRef(false);
 
   const persistState = useCallback(
     (s: GameState) => {
       try {
         localStorage.setItem(`${STORAGE_PREFIX}${roomCode.toUpperCase()}`, JSON.stringify(s));
       } catch {
-        // Ignore storage quota errors
+        // Ignore storage errors
       }
     },
     [roomCode]
   );
 
   const broadcastState = useCallback((next: GameState) => {
-    guestConnsRef.current.forEach((conn) => {
-      if (conn.open) {
-        conn.send({ type: 'STATE_SYNC', state: next } satisfies WireMessage);
-      }
-    });
+    const client = clientRef.current;
+    if (client && client.connected) {
+      const payload: WireFromHost = { type: 'STATE_SYNC', state: next };
+      client.publish(topicsRef.current.state, JSON.stringify(payload), {
+        qos: 1,
+        retain: true,
+      });
+    }
+  }, []);
+
+  const publishHostError = useCallback((targetPlayerId: string, message: string) => {
+    const client = clientRef.current;
+    if (client && client.connected) {
+      const payload: WireFromHost = { type: 'EVENT_ERROR', targetPlayerId, message };
+      client.publish(topicsRef.current.events, JSON.stringify(payload), {
+        qos: 1,
+        retain: false,
+      });
+    }
   }, []);
 
   const commitHostState = useCallback(
@@ -85,24 +111,39 @@ export function useRoomSync({
           commitHostState(next);
         }
       } else {
-        const conn = hostConnRef.current;
-        if (conn && conn.open) {
-          conn.send({ type: 'ACTION', action } satisfies WireMessage);
+        const client = clientRef.current;
+        if (client && client.connected) {
+          const payload: WireToHost = { type: 'ACTION', action };
+          client.publish(topicsRef.current.toHost, JSON.stringify(payload), {
+            qos: 1,
+            retain: false,
+          });
         }
       }
     },
     [commitHostState, isHostMode]
   );
 
+  const retryConnection = useCallback(() => {
+    setErrorMsg(null);
+    setConnStatus('connecting');
+    setReconnectNonce((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     if (!roomCode || !playerId) return;
     let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let brokerIdx = 0;
+    let joinRetryTimer: ReturnType<typeof setInterval> | null = null;
+    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cleanRoomCode = roomCode.toUpperCase();
+    const topics = topicsFor(cleanRoomCode);
+    topicsRef.current = topics;
+    joinedRef.current = false;
+
     const savedRaw = localStorage.getItem(`${STORAGE_PREFIX}${cleanRoomCode}`);
     let restoredHost = false;
-
     if (savedRaw) {
       try {
         const parsed = JSON.parse(savedRaw) as GameState;
@@ -110,28 +151,18 @@ export function useRoomSync({
           restoredHost = true;
         }
       } catch {
-        // Ignore malformed storage
+        // Ignore malformed cache
       }
     }
 
     const actingAsHost = isHostIntent || restoredHost;
-    const guestConns = guestConnsRef.current;
 
-    async function initPeer() {
-      const { default: PeerClass } = await import('peerjs');
+    async function connectBroker() {
+      const mqttMod = await import('mqtt');
       if (cancelled) return;
 
+      const connectFn = mqttMod.connect ?? mqttMod.default?.connect;
       setIsHostMode(actingAsHost);
-
-      const peerOptions = {
-        debug: 0,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-          ],
-        },
-      };
 
       if (actingAsHost) {
         let initialState: GameState | null = null;
@@ -172,204 +203,219 @@ export function useRoomSync({
         stateRef.current = initialState;
         setGameState(initialState);
         persistState(initialState);
+      } else {
+        setConnStatus('connecting');
+        setErrorMsg(null);
+      }
 
-        const peer = new PeerClass(hostPeerId(cleanRoomCode), peerOptions);
-        peerRef.current = peer;
+      const tryConnect = (idx: number) => {
+        if (cancelled) return;
+        const url = BROKERS[idx];
+        const client = connectFn(url, {
+          clientId: `bh-${playerId}-${Math.random().toString(36).slice(2, 6)}`,
+          clean: true,
+          connectTimeout: 6000,
+          reconnectPeriod: 2000,
+          keepalive: 25,
+        });
+        clientRef.current = client;
 
-        peer.on('open', () => {
-          if (!cancelled) {
+        let connectedOnce = false;
+
+        const connectFailTimer = setTimeout(() => {
+          if (!connectedOnce && !cancelled && idx + 1 < BROKERS.length) {
+            client.end(true);
+            tryConnect(idx + 1);
+          }
+        }, 5500);
+
+        client.on('connect', () => {
+          if (cancelled) return;
+          connectedOnce = true;
+          clearTimeout(connectFailTimer);
+
+          if (actingAsHost) {
             setConnStatus('connected');
             setErrorMsg(null);
+            client.subscribe(topics.toHost, { qos: 1 }, () => {
+              if (stateRef.current) {
+                broadcastState(stateRef.current);
+              }
+            });
+          } else {
+            client.subscribe([topics.state, topics.events], { qos: 1 }, () => {
+              const sendJoin = () => {
+                if (!client.connected || joinedRef.current) return;
+                const joinMsg: WireToHost = {
+                  type: 'JOIN',
+                  player: {
+                    id: playerId,
+                    name: playerName || 'Player',
+                    colorId: playerColorId || 'gold',
+                  },
+                };
+                client.publish(topics.toHost, JSON.stringify(joinMsg), {
+                  qos: 1,
+                  retain: false,
+                });
+              };
+
+              sendJoin();
+              if (joinRetryTimer) clearInterval(joinRetryTimer);
+              joinRetryTimer = setInterval(sendJoin, 2000);
+
+              if (timeoutTimer) clearTimeout(timeoutTimer);
+              timeoutTimer = setTimeout(() => {
+                if (!cancelled && !joinedRef.current) {
+                  setErrorMsg(
+                    'Host did not respond. Make sure your friend is currently inside this room, then try again.'
+                  );
+                  setConnStatus('error');
+                }
+              }, 11000);
+            });
           }
         });
 
-        peer.on('connection', (conn) => {
-          conn.on('data', (raw) => {
-            const msg = raw as WireMessage;
-            const cur = stateRef.current;
-            if (!cur) return;
+        client.on('message', (topic, buffer) => {
+          if (cancelled) return;
+          try {
+            const raw = JSON.parse(buffer.toString());
 
-            if (msg.type === 'JOIN') {
-              guestConns.set(msg.player.id, conn);
-              const existing = cur.players.find((p) => p.id === msg.player.id);
+            if (actingAsHost && topic === topics.toHost) {
+              const msg = raw as WireToHost;
+              const cur = stateRef.current;
+              if (!cur) return;
 
-              if (existing) {
-                const updated: GameState = {
-                  ...cur,
-                  players: cur.players.map((p) =>
-                    p.id === existing.id ? { ...p, connected: true } : p
-                  ),
-                  version: cur.version + 1,
-                };
-                commitHostState(updated);
-                return;
-              }
-
-              if (cur.status !== 'lobby') {
-                conn.send({
-                  type: 'ERROR',
-                  message: 'Game has already started in this room.',
-                } satisfies WireMessage);
-                return;
-              }
-
-              if (cur.players.length >= cur.settings.maxPlayers) {
-                conn.send({
-                  type: 'ERROR',
-                  message: 'This room is currently full.',
-                } satisfies WireMessage);
-                return;
-              }
-
-              const newPlayer: Player = {
-                id: msg.player.id,
-                name: msg.player.name.trim().slice(0, 18) || `Player ${cur.players.length + 1}`,
-                colorId: msg.player.colorId || 'gold',
-                isHost: false,
-                isBot: false,
-                connected: true,
-                cash: cur.settings.startingCash,
-                position: 0,
-                inPrison: false,
-                prisonTurns: 0,
-                skipTurns: 0,
-                getOutOfPrisonCards: 0,
-                bankrupt: false,
-              };
-
-              const updated: GameState = {
-                ...cur,
-                players: [...cur.players, newPlayer],
-                logs: [
-                  {
-                    id: `log-${Date.now()}`,
-                    timestamp: Date.now(),
-                    text: `${newPlayer.name} joined the room`,
-                    tone: 'good' as const,
-                  },
-                  ...cur.logs,
-                ].slice(0, 60),
-                version: cur.version + 1,
-              };
-              commitHostState(updated);
-            } else if (msg.type === 'ACTION') {
-              const next = reduceGameState(cur, msg.action);
-              if (next !== cur) {
-                commitHostState(next);
-              }
-            }
-          });
-
-          conn.on('close', () => {
-            guestConns.forEach((c, pid) => {
-              if (c === conn) {
-                guestConns.delete(pid);
-                const cur = stateRef.current;
-                if (cur) {
+              if (msg.type === 'JOIN') {
+                const existing = cur.players.find((p) => p.id === msg.player.id);
+                if (existing) {
                   const updated: GameState = {
                     ...cur,
                     players: cur.players.map((p) =>
-                      p.id === pid ? { ...p, connected: false } : p
+                      p.id === existing.id ? { ...p, connected: true } : p
                     ),
                     version: cur.version + 1,
                   };
                   commitHostState(updated);
+                  return;
+                }
+
+                if (cur.status !== 'lobby') {
+                  publishHostError(msg.player.id, 'Game has already started in this room.');
+                  return;
+                }
+
+                if (cur.players.length >= cur.settings.maxPlayers) {
+                  publishHostError(msg.player.id, 'This room is currently full.');
+                  return;
+                }
+
+                const newPlayer: Player = {
+                  id: msg.player.id,
+                  name: msg.player.name.trim().slice(0, 18) || `Player ${cur.players.length + 1}`,
+                  colorId: msg.player.colorId || 'gold',
+                  isHost: false,
+                  isBot: false,
+                  connected: true,
+                  cash: cur.settings.startingCash,
+                  position: 0,
+                  inPrison: false,
+                  prisonTurns: 0,
+                  skipTurns: 0,
+                  getOutOfPrisonCards: 0,
+                  bankrupt: false,
+                };
+
+                const updated: GameState = {
+                  ...cur,
+                  players: [...cur.players, newPlayer],
+                  logs: [
+                    {
+                      id: `log-${Date.now()}`,
+                      timestamp: Date.now(),
+                      text: `${newPlayer.name} joined the room`,
+                      tone: 'good' as const,
+                    },
+                    ...cur.logs,
+                  ].slice(0, 60),
+                  version: cur.version + 1,
+                };
+                commitHostState(updated);
+              } else if (msg.type === 'ACTION') {
+                const next = reduceGameState(cur, msg.action);
+                if (next !== cur) {
+                  commitHostState(next);
                 }
               }
-            });
-          });
+            }
+
+            if (!actingAsHost && topic === topics.state) {
+              const msg = raw as WireFromHost;
+              if (msg.type === 'STATE_SYNC') {
+                const hasMe = msg.state.players.some((p) => p.id === playerId);
+                if (hasMe) {
+                  joinedRef.current = true;
+                  if (joinRetryTimer) clearInterval(joinRetryTimer);
+                  if (timeoutTimer) clearTimeout(timeoutTimer);
+                  setConnStatus('connected');
+                  setErrorMsg(null);
+                  stateRef.current = msg.state;
+                  setGameState(msg.state);
+                }
+              }
+            }
+
+            if (!actingAsHost && topic === topics.events) {
+              const msg = raw as WireFromHost;
+              if (msg.type === 'EVENT_ERROR' && msg.targetPlayerId === playerId) {
+                if (joinRetryTimer) clearInterval(joinRetryTimer);
+                if (timeoutTimer) clearTimeout(timeoutTimer);
+                setErrorMsg(msg.message);
+                setConnStatus('error');
+              }
+            }
+          } catch {
+            // Ignore malformed messages
+          }
         });
 
-        peer.on('error', (err) => {
+        client.on('error', () => {
           if (cancelled) return;
-          if (err.type === 'unavailable-id') {
-            retryTimer = setTimeout(() => {
-              if (!cancelled) {
-                peer.destroy();
-                initPeer();
-              }
-            }, 1800);
-          } else {
+          if (!connectedOnce && brokerIdx + 1 < BROKERS.length) {
+            brokerIdx++;
+            client.end(true);
+            tryConnect(brokerIdx);
+          } else if (actingAsHost) {
             setConnStatus('local');
           }
         });
-      } else {
-        // Guest joining host
-        setConnStatus('connecting');
-        const peer = new PeerClass(peerOptions);
-        peerRef.current = peer;
+      };
 
-        peer.on('open', () => {
-          if (cancelled) return;
-          const conn = peer.connect(hostPeerId(cleanRoomCode), { reliable: true });
-          hostConnRef.current = conn;
-
-          conn.on('open', () => {
-            if (cancelled) return;
-            setConnStatus('connected');
-            setErrorMsg(null);
-            conn.send({
-              type: 'JOIN',
-              player: {
-                id: playerId,
-                name: playerName || 'Player',
-                colorId: playerColorId || 'gold',
-              },
-            } satisfies WireMessage);
-          });
-
-          conn.on('data', (raw) => {
-            const msg = raw as WireMessage;
-            if (msg.type === 'STATE_SYNC') {
-              stateRef.current = msg.state;
-              setGameState(msg.state);
-            } else if (msg.type === 'ERROR') {
-              setErrorMsg(msg.message);
-              setConnStatus('error');
-            }
-          });
-
-          conn.on('close', () => {
-            if (!cancelled) {
-              setConnStatus('connecting');
-              retryTimer = setTimeout(() => {
-                if (!cancelled) {
-                  peer.destroy();
-                  initPeer();
-                }
-              }, 2000);
-            }
-          });
-        });
-
-        peer.on('error', (err) => {
-          if (cancelled) return;
-          if (err.type === 'peer-unavailable') {
-            setErrorMsg('Room not found or host disconnected. Make sure the host is in the room.');
-            setConnStatus('error');
-          } else {
-            setErrorMsg('Connection interrupted — retrying...');
-            retryTimer = setTimeout(() => {
-              if (!cancelled) {
-                peer.destroy();
-                initPeer();
-              }
-            }, 2500);
-          }
-        });
-      }
+      tryConnect(brokerIdx);
     }
 
-    initPeer();
+    connectBroker();
 
     return () => {
       cancelled = true;
-      if (retryTimer) clearTimeout(retryTimer);
-      guestConns.clear();
-      hostConnRef.current?.close();
-      peerRef.current?.destroy();
+      if (joinRetryTimer) clearInterval(joinRetryTimer);
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      clientRef.current?.end(true);
+      clientRef.current = null;
     };
-  }, [roomCode, playerId, playerName, playerColorId, isHostIntent, commitHostState, persistState]);
+  }, [
+    roomCode,
+    playerId,
+    playerName,
+    playerColorId,
+    isHostIntent,
+    reconnectNonce,
+    broadcastState,
+    commitHostState,
+    persistState,
+    publishHostError,
+  ]);
 
   const gameStatus = gameState?.status;
 
@@ -403,5 +449,6 @@ export function useRoomSync({
     errorMsg,
     isHostMode,
     dispatch,
+    retryConnection,
   };
 }
