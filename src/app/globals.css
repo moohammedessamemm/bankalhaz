@@ -35,6 +35,42 @@ body {
   background: rgba(56, 189, 248, 0.7);
 }
 
+.trade-cash-slider {
+  appearance: none;
+  display: block;
+  height: 1.75rem;
+  background: linear-gradient(
+    to right,
+    #38bdf8 0 var(--cash-fill),
+    #263b64 var(--cash-fill) 100%
+  ) center / 100% 0.375rem no-repeat;
+  cursor: pointer;
+}
+
+.trade-cash-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid #e0f2fe;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 0 4px #38bdf82b;
+}
+
+.trade-cash-slider::-moz-range-thumb {
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 2px solid #e0f2fe;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 0 4px #38bdf82b;
+}
+
+.trade-cash-slider:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
 @keyframes dice-tumble-left {
   0% { transform: rotate(-6deg) scale(1) translateY(0); }
   20% { transform: rotate(-28deg) scale(1.14) translateY(-12px) translateX(-4px); }

@@ -1,350 +1,429 @@
 'use client';
 
-import { useState } from 'react';
-import { ArrowLeftRight, Check, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
+import { ArrowLeftRight, ArrowRight, Banknote, Check, ClipboardList, Send, X } from 'lucide-react';
 import { FlagIcon } from '@/components/FlagIcon';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
 import { EN } from '@/data/i18n';
 import { getMap } from '@/data/maps';
-import { isPropertyTradable } from '@/lib/engine';
-import { GameAction, GameState } from '@/types/game';
+import { getTrades, isPropertyTradable } from '@/lib/engine';
+import { GameAction, GameState, Player, TileData } from '@/types/game';
+
+type TradeView = 'compose' | 'list';
+type Dispatch = (action: GameAction) => boolean;
 
 interface TradeModalProps {
-  open: boolean;
+  view: TradeView;
   state: GameState;
-  myPlayerId: string;
+  composerId: string;
+  controlledPlayerIds: string[];
+  onViewChange: (view: TradeView) => void;
   onClose: () => void;
-  onDispatch: (action: GameAction) => void;
+  onDispatch: Dispatch;
 }
 
+const segmentClass = 'inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-300 transition hover:text-white aria-pressed:bg-sky-400/15 aria-pressed:text-sky-200';
+const cash = (amount: number) => `$${amount.toLocaleString('en-US')}`;
+
 export function TradeModal({
-  open,
+  view,
   state,
-  myPlayerId,
+  composerId,
+  controlledPlayerIds,
+  onViewChange,
   onClose,
   onDispatch,
 }: TradeModalProps) {
-  const map = getMap(state.settings.mapId);
-  const me = state.players.find((p) => p.id === myPlayerId);
-  const others = state.players.filter((p) => p.id !== myPlayerId && !p.bankrupt);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const composer = state.players.find((p) => p.id === composerId && !p.bankrupt);
+  const canCompose = state.status === 'playing' && Boolean(composer);
 
-  const [partnerId, setPartnerId] = useState<string>(others[0]?.id ?? '');
-  const [offerCash, setOfferCash] = useState<number>(0);
-  const [requestCash, setRequestCash] = useState<number>(0);
-  const [offerProps, setOfferProps] = useState<number[]>([]);
-  const [requestProps, setRequestProps] = useState<number[]>([]);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
 
-  const selectedPartner = others.find((p) => p.id === partnerId) ?? others[0];
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className="fixed inset-0 m-auto max-h-[min(88dvh,48rem)] w-[calc(100%-2rem)] max-w-2xl overflow-auto rounded-2xl border border-sky-400/30 bg-[#0b1938] text-slate-100 shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
+    >
+      <div className="sticky top-0 z-10 space-y-3 border-b border-sky-400/15 bg-[#0b1938] px-4 py-3 sm:px-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id={titleId} className="flex items-center gap-2 text-base font-extrabold text-sky-200">
+            <ArrowLeftRight className="size-5 text-sky-400" aria-hidden="true" />
+            {canCompose ? EN.tradeTitle : EN.tradeList}
+          </h2>
+          <button
+            type="button"
+            aria-label="Close trade window"
+            onClick={onClose}
+            className="rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+        {canCompose && (
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-sky-400/15 bg-[#07132d] p-1">
+            <button type="button" aria-pressed={view === 'compose'} onClick={() => onViewChange('compose')} className={segmentClass}>
+              <ArrowLeftRight className="size-4" aria-hidden="true" />
+              New Offer
+            </button>
+            <button type="button" aria-pressed={view === 'list'} onClick={() => onViewChange('list')} className={segmentClass}>
+              <ClipboardList className="size-4" aria-hidden="true" />
+              {EN.tradeList}
+            </button>
+          </div>
+        )}
+      </div>
 
-  const myTradable = map.tiles.filter(
-    (tile) =>
-      state.properties[tile.index]?.ownerId === myPlayerId && isPropertyTradable(state, tile.index)
+      <div className="p-4 sm:p-5">
+        {view === 'compose' && canCompose && composer ? (
+          <TradeComposer
+            key={composer.id}
+            state={state}
+            composer={composer}
+            onSend={onDispatch}
+            onSent={() => onViewChange('list')}
+          />
+        ) : (
+          <TradeList state={state} controlledPlayerIds={controlledPlayerIds} onDispatch={onDispatch} />
+        )}
+      </div>
+    </dialog>
   );
-  const theirTradable = selectedPartner
-    ? map.tiles.filter(
-        (tile) =>
-          state.properties[tile.index]?.ownerId === selectedPartner.id &&
-          isPropertyTradable(state, tile.index)
-      )
-    : [];
+}
 
-  const toggleIndex = (list: number[], setList: (v: number[]) => void, idx: number) => {
-    setList(list.includes(idx) ? list.filter((i) => i !== idx) : [...list, idx]);
+function CashSlider({
+  label,
+  value,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  onChange: (amount: number) => void;
+}) {
+  const inputId = useId();
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={inputId} className="text-xs font-semibold text-slate-300">{label}</label>
+        <output htmlFor={inputId} className="text-lg font-black tabular-nums text-sky-200">{cash(value)}</output>
+      </div>
+      <input
+        id={inputId}
+        type="range"
+        min={0}
+        max={max}
+        step={1}
+        value={value}
+        aria-valuetext={cash(value)}
+        disabled={max === 0}
+        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
+        style={{ '--cash-fill': `${max ? (value / max) * 100 : 0}%` } as CSSProperties}
+        className="trade-cash-slider w-full rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
+      />
+      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+        <span>$0</span>
+        <button
+          type="button"
+          disabled={max === 0 || value === max}
+          onClick={() => onChange(max)}
+          className="rounded px-1.5 py-1 font-semibold text-sky-300 hover:bg-sky-400/10 disabled:text-slate-400"
+        >
+          Max {cash(max)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PropertyChoices({
+  properties,
+  selected,
+  onToggle,
+}: {
+  properties: TileData[];
+  selected: number[];
+  onToggle: (tileIndex: number) => void;
+}) {
+  return (
+    <div className="space-y-1.5 border-t border-sky-400/10 pt-3">
+      <p className="text-xs font-semibold text-slate-300">Properties</p>
+      {properties.length === 0 ? (
+        <p className="text-xs text-slate-400">{EN.noTradableProps}</p>
+      ) : (
+        <div className="max-h-36 space-y-1 overflow-auto pr-1">
+          {properties.map((tile) => (
+            <button
+              key={tile.index}
+              type="button"
+              aria-pressed={selected.includes(tile.index)}
+              onClick={() => onToggle(tile.index)}
+              className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-white/10 aria-pressed:border-sky-400 aria-pressed:bg-sky-400/15"
+            >
+              {tile.flagCode && (
+                <span aria-hidden="true"><FlagIcon code={tile.flagCode} className="size-4" /></span>
+              )}
+              <span className="flex-1">{tile.name}</span>
+              {selected.includes(tile.index) && <Check className="size-3.5 text-sky-300" aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TradeComposer({
+  state,
+  composer,
+  onSend,
+  onSent,
+}: {
+  state: GameState;
+  composer: Player;
+  onSend: Dispatch;
+  onSent: () => void;
+}) {
+  const [mode, setMode] = useState<'trade' | 'cash'>('trade');
+  const [partnerId, setPartnerId] = useState(
+    () => state.players.find((player) => player.id !== composer.id && !player.bankrupt)?.id ?? ''
+  );
+  const [offeredCash, setOfferedCash] = useState(0);
+  const [requestedCash, setRequestedCash] = useState(0);
+  const [offeredProperties, setOfferedProperties] = useState<number[]>([]);
+  const [requestedProperties, setRequestedProperties] = useState<number[]>([]);
+  const [failed, setFailed] = useState(false);
+  const partnerList = state.players.filter((player) => player.id !== composer.id && !player.bankrupt);
+  const partner = partnerList.find((player) => player.id === partnerId);
+  const maxOffer = Math.max(0, Math.floor(composer.cash));
+  const maxRequest = Math.max(0, Math.floor(partner?.cash ?? 0));
+  const offer = Math.min(offeredCash, maxOffer);
+  const request = Math.min(requestedCash, maxRequest);
+  const tiles = getMap(state.settings.mapId).tiles;
+  const tradable = (playerId: string) => tiles.filter(
+    (tile) => state.properties[tile.index]?.ownerId === playerId && isPropertyTradable(state, tile.index)
+  );
+  const myProperties = tradable(composer.id);
+  const theirProperties = partner ? tradable(partner.id) : [];
+  const give = offeredProperties.filter((index) => myProperties.some((tile) => tile.index === index));
+  const receive = requestedProperties.filter((index) => theirProperties.some((tile) => tile.index === index));
+  const cashOnly = mode === 'cash';
+  const canSend = Boolean(partner && (offer > 0 || (!cashOnly && (request > 0 || give.length || receive.length))));
+
+  const toggle = (indices: number[], index: number) =>
+    indices.includes(index) ? indices.filter((value) => value !== index) : [...indices, index];
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!partner || !canSend) return;
+    const sent = cashOnly
+      ? onSend({ type: 'TRANSFER_CASH', playerId: composer.id, toPlayerId: partner.id, amount: offer })
+      : onSend({
+          type: 'PROPOSE_TRADE',
+          playerId: composer.id,
+          offer: {
+            fromPlayerId: composer.id,
+            toPlayerId: partner.id,
+            offerCash: offer,
+            offerPropertyIndices: give,
+            requestCash: request,
+            requestPropertyIndices: receive,
+          },
+        });
+    if (sent) onSent();
+    else setFailed(true);
   };
 
-  const incoming =
-    state.pendingTrade && state.pendingTrade.toPlayerId === myPlayerId ? state.pendingTrade : null;
+  if (!partnerList.length) return <p className="py-6 text-center text-sm text-slate-300">{EN.noTradePartners}</p>;
 
-  if (incoming) {
-    const sender = state.players.find((p) => p.id === incoming.fromPlayerId);
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-        <div className="w-full max-w-lg rounded-2xl border border-sky-400/35 bg-[#0b1938] p-5 shadow-2xl space-y-4">
-          <div className="flex items-center gap-2 text-sky-300 font-extrabold text-base">
-            <ArrowLeftRight className="w-5 h-5" />
-            <span>{EN.incomingTrade}</span>
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs text-slate-300">
+          <PlayerAvatar colorId={composer.colorId} size="xs" />
+          <span className="font-bold text-white">{composer.name}</span>
+          <span className="tabular-nums">{cash(composer.cash)}</span>
+        </div>
+        <div className="inline-flex gap-1 rounded-xl border border-sky-400/15 bg-[#07132d] p-1" aria-label="Offer type" role="group">
+          <button type="button" aria-pressed={!cashOnly} onClick={() => setMode('trade')} className={segmentClass}>
+            {EN.tradeOffer}
+          </button>
+          <button type="button" aria-pressed={cashOnly} onClick={() => setMode('cash')} className={segmentClass}>
+            <Banknote className="size-4" aria-hidden="true" />
+            {EN.cashTransfer}
+          </button>
+        </div>
+      </div>
+
+      <fieldset className="space-y-2">
+        <legend className="text-xs font-semibold text-slate-300">{EN.selectPartner}</legend>
+        <div className="flex flex-wrap gap-2">
+          {partnerList.map((player) => (
+            <button
+              key={player.id}
+              type="button"
+              aria-pressed={partner?.id === player.id}
+              onClick={() => {
+                if (partner?.id === player.id) return;
+                setPartnerId(player.id);
+                setRequestedCash(0);
+                setRequestedProperties([]);
+              }}
+              className="flex items-center gap-2 rounded-xl border border-sky-400/15 bg-[#10224a] px-3 py-2 text-xs font-bold text-slate-200 hover:border-sky-400/50 aria-pressed:border-sky-400 aria-pressed:bg-sky-500/20"
+            >
+              <PlayerAvatar colorId={player.colorId} size="xs" />
+              {player.name}
+              <span className={player.cash < 0 ? 'text-rose-300' : 'text-sky-300'}>{cash(player.cash)}</span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      {partner && (
+        <div className={cashOnly ? '' : 'grid gap-3 sm:grid-cols-2'}>
+          <div className="space-y-3 rounded-xl border border-sky-400/20 bg-[#0f2046] p-3.5">
+            {!cashOnly && <h3 className="text-sm font-bold text-sky-200">{EN.yourSide}</h3>}
+            <CashSlider label={cashOnly ? 'Amount to send' : EN.cashOffer} value={offer} max={maxOffer} onChange={setOfferedCash} />
+            {!cashOnly && (
+              <PropertyChoices properties={myProperties} selected={give} onToggle={(idx) => setOfferedProperties(toggle(give, idx))} />
+            )}
           </div>
-
-          {sender && (
-            <div className="flex items-center gap-2.5 rounded-xl bg-white/5 p-3">
-              <PlayerAvatar colorId={sender.colorId} size="sm" />
-              <span className="font-bold text-white">{sender.name}</span>
+          {!cashOnly && (
+            <div className="space-y-3 rounded-xl border border-sky-400/20 bg-[#0f2046] p-3.5">
+              <h3 className="text-sm font-bold text-amber-200">{EN.theirSide}</h3>
+              <CashSlider label={EN.cashRequest} value={request} max={maxRequest} onChange={setRequestedCash} />
+              <PropertyChoices properties={theirProperties} selected={receive} onToggle={(idx) => setRequestedProperties(toggle(receive, idx))} />
             </div>
           )}
-
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 p-3 space-y-2">
-              <div className="text-xs font-bold text-emerald-300">You Receive:</div>
-              {incoming.offerCash > 0 && (
-                <div className="text-base font-black text-emerald-400">+${incoming.offerCash}</div>
-              )}
-              <div className="space-y-1">
-                {incoming.offerPropertyIndices.map((idx) => {
-                  const tile = map.tiles[idx];
-                  return (
-                    <div key={idx} className="flex items-center gap-1.5 text-xs text-white">
-                      {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                      <span>{tile.name}</span>
-                    </div>
-                  );
-                })}
-                {incoming.offerCash === 0 && incoming.offerPropertyIndices.length === 0 && (
-                  <div className="text-xs text-slate-400">—</div>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 space-y-2">
-              <div className="text-xs font-bold text-rose-300">You Give:</div>
-              {incoming.requestCash > 0 && (
-                <div className="text-base font-black text-rose-300">-${incoming.requestCash}</div>
-              )}
-              <div className="space-y-1">
-                {incoming.requestPropertyIndices.map((idx) => {
-                  const tile = map.tiles[idx];
-                  return (
-                    <div key={idx} className="flex items-center gap-1.5 text-xs text-white">
-                      {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                      <span>{tile.name}</span>
-                    </div>
-                  );
-                })}
-                {incoming.requestCash === 0 && incoming.requestPropertyIndices.length === 0 && (
-                  <div className="text-xs text-slate-400">—</div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex gap-2.5 pt-1">
-            <button
-              onClick={() =>
-                onDispatch({
-                  type: 'RESPOND_TRADE',
-                  playerId: myPlayerId,
-                  tradeId: incoming.id,
-                  accept: true,
-                })
-              }
-              className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 text-sm font-bold text-white transition"
-            >
-              <Check className="w-4 h-4" />
-              {EN.acceptOffer}
-            </button>
-            <button
-              onClick={() =>
-                onDispatch({
-                  type: 'RESPOND_TRADE',
-                  playerId: myPlayerId,
-                  tradeId: incoming.id,
-                  accept: false,
-                })
-              }
-              className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-500 py-2.5 text-sm font-bold text-white transition"
-            >
-              <X className="w-4 h-4" />
-              {EN.declineOffer}
-            </button>
-          </div>
         </div>
+      )}
+
+      {failed && <p role="alert" className="text-xs text-rose-300">The offer could not be sent. Check the available cash and properties.</p>}
+      <div className="flex justify-end">
+        <button type="submit" disabled={!canSend} className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-45">
+          <Send className="size-4" aria-hidden="true" />
+          {cashOnly ? `${EN.cashTransfer}${offer ? ` · ${cash(offer)}` : ''}` : EN.sendOffer}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const statuses = {
+  pending: { label: 'Pending', color: 'bg-amber-400/15 text-amber-200' },
+  accepted: { label: 'Accepted', color: 'bg-emerald-400/15 text-emerald-200' },
+  declined: { label: 'Declined', color: 'bg-rose-400/15 text-rose-200' },
+  cancelled: { label: 'Cancelled', color: 'bg-slate-400/15 text-slate-300' },
+};
+
+function TradeList({
+  state,
+  controlledPlayerIds,
+  onDispatch,
+}: {
+  state: GameState;
+  controlledPlayerIds: string[];
+  onDispatch: Dispatch;
+}) {
+  const trades = [...getTrades(state)].sort((a, b) =>
+    Number(b.status === 'pending') - Number(a.status === 'pending') ||
+    b.createdAt - a.createdAt ||
+    a.id.localeCompare(b.id)
+  );
+  const tiles = getMap(state.settings.mapId).tiles;
+  const sidedTerms = (name: string, amount: number, indices: number[]) => (
+    <div className="min-w-0 space-y-1 rounded-lg bg-[#08152f] p-2.5">
+      <h4 className="text-xs font-semibold text-slate-300">{name} gives</h4>
+      {amount > 0 && <div className="text-sm font-bold tabular-nums text-sky-200">{cash(amount)}</div>}
+      {indices.map((index) => <div key={index} className="text-xs text-slate-200">{tiles[index]?.name}</div>)}
+      {amount === 0 && indices.length === 0 && <span className="text-xs text-slate-400">Nothing</span>}
+    </div>
+  );
+
+  if (!trades.length) {
+    return (
+      <div className="grid place-items-center gap-3 py-9 text-center text-sm text-slate-300">
+        <ClipboardList className="size-7 text-sky-400/75" aria-hidden="true" />
+        {EN.noTrades}
       </div>
     );
   }
 
-  if (!open || !me) return null;
-
-  const canSend =
-    Boolean(selectedPartner) &&
-    !state.pendingTrade &&
-    offerCash >= 0 &&
-    requestCash >= 0 &&
-    offerCash <= Math.max(0, me.cash) &&
-    requestCash <= Math.max(0, selectedPartner?.cash ?? 0) &&
-    (offerCash > 0 || requestCash > 0 || offerProps.length > 0 || requestProps.length > 0);
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-sky-400/25 bg-[#0b1836] p-5 shadow-2xl space-y-4"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sky-300 font-extrabold text-base">
-            <ArrowLeftRight className="w-5 h-5" />
-            <span>{EN.tradeTitle}</span>
-          </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <ul className="space-y-3">
+      {trades.map((trade) => {
+        const from = state.players.find((player) => player.id === trade.fromPlayerId);
+        const to = state.players.find((player) => player.id === trade.toPlayerId);
+        const fromName = from?.name ?? 'Player';
+        const toName = to?.name ?? 'Player';
+        const pending = trade.status === 'pending' && state.status === 'playing';
+        const canRespond = pending && controlledPlayerIds.includes(trade.toPlayerId);
+        const canWithdraw = pending && controlledPlayerIds.includes(trade.fromPlayerId);
+        const transfer = trade.kind === 'cash_transfer';
+        const badge = statuses[trade.status];
+        const respond = (accept: boolean) => onDispatch({
+          type: 'RESPOND_TRADE', playerId: trade.toPlayerId, tradeId: trade.id, accept,
+        });
 
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-2">
-            {EN.selectPartner}
-          </label>
-          <div className="flex flex-wrap gap-2">
-            {others.map((p) => {
-              const selected = selectedPartner?.id === p.id;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    setPartnerId(p.id);
-                    setRequestProps([]);
-                    setRequestCash(0);
-                  }}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                    selected
-                      ? 'border-sky-400 bg-sky-500/20 text-white'
-                      : 'border-sky-400/15 bg-[#10224a]/70 text-slate-300 hover:border-sky-400/40'
-                  }`}
-                >
-                  <PlayerAvatar colorId={p.colorId} size="xs" />
-                  <span>{p.name}</span>
-                  <span className="text-sky-300">${p.cash}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {selectedPartner && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="rounded-xl border border-sky-400/20 bg-[#0f2046] p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-sky-300">{EN.yourSide}</span>
-                <span className="text-xs font-bold text-slate-300">${me.cash}</span>
+        return (
+          <li key={trade.id} className="space-y-3 rounded-xl border border-sky-400/20 bg-[#10224a]/85 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold sm:text-sm">
+                {from && <PlayerAvatar colorId={from.colorId} size="xs" />}
+                <span className="break-all">{fromName}</span>
+                <ArrowRight className="size-4 text-sky-400" aria-label="to" />
+                {to && <PlayerAvatar colorId={to.colorId} size="xs" />}
+                <span className="break-all">{toName}</span>
               </div>
-
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">{EN.cashOffer}</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={Math.max(0, me.cash)}
-                  value={offerCash}
-                  onChange={(e) => setOfferCash(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full rounded-lg border border-sky-400/25 bg-[#09142e] px-3 py-1.5 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badge.color}`}>
+                {transfer ? 'Cash sent' : canRespond ? 'Awaiting your reply' : badge.label}
+              </span>
+            </div>
+            {transfer ? (
+              <p className="flex items-center gap-2 text-base font-bold tabular-nums text-emerald-200">
+                <Banknote className="size-4" aria-hidden="true" />
+                {cash(trade.offerCash)}
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {sidedTerms(fromName, trade.offerCash, trade.offerPropertyIndices)}
+                {sidedTerms(toName, trade.requestCash, trade.requestPropertyIndices)}
               </div>
-
-              <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                {myTradable.length === 0 ? (
-                  <div className="text-xs text-slate-400 py-2">{EN.noTradableProps}</div>
-                ) : (
-                  myTradable.map((tile) => {
-                    const checked = offerProps.includes(tile.index);
-                    return (
-                      <button
-                        key={tile.index}
-                        type="button"
-                        onClick={() => toggleIndex(offerProps, setOfferProps, tile.index)}
-                        className={`w-full flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
-                          checked
-                            ? 'border-sky-400 bg-sky-500/25 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                          <span>{tile.name}</span>
-                        </span>
-                        <span>${tile.price}</span>
-                      </button>
-                    );
-                  })
+            )}
+            {(canRespond || canWithdraw) && (
+              <div className="flex flex-wrap gap-2">
+                {canRespond && (
+                  <>
+                    <button type="button" onClick={() => respond(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500">
+                      <Check className="size-4" aria-hidden="true" />
+                      {EN.acceptOffer}
+                    </button>
+                    <button type="button" onClick={() => respond(false)} className="rounded-lg border border-rose-400/25 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-400/15">{EN.declineOffer}</button>
+                  </>
+                )}
+                {canWithdraw && (
+                  <button type="button" onClick={() => onDispatch({ type: 'CANCEL_TRADE', playerId: trade.fromPlayerId, tradeId: trade.id })} className="rounded-lg border border-sky-400/25 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-sky-400/15">{EN.cancelOffer}</button>
                 )}
               </div>
-            </div>
-
-            <div className="rounded-xl border border-sky-400/20 bg-[#0f2046] p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-amber-300">
-                  {EN.theirSide} ({selectedPartner.name})
-                </span>
-                <span className="text-xs font-bold text-slate-300">${selectedPartner.cash}</span>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">{EN.cashRequest}</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={Math.max(0, selectedPartner.cash)}
-                  value={requestCash}
-                  onChange={(e) => setRequestCash(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full rounded-lg border border-sky-400/25 bg-[#09142e] px-3 py-1.5 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
-              </div>
-
-              <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                {theirTradable.length === 0 ? (
-                  <div className="text-xs text-slate-400 py-2">{EN.noTradableProps}</div>
-                ) : (
-                  theirTradable.map((tile) => {
-                    const checked = requestProps.includes(tile.index);
-                    return (
-                      <button
-                        key={tile.index}
-                        type="button"
-                        onClick={() => toggleIndex(requestProps, setRequestProps, tile.index)}
-                        className={`w-full flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
-                          checked
-                            ? 'border-amber-400 bg-amber-500/20 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-4 h-4" />}
-                          <span>{tile.name}</span>
-                        </span>
-                        <span>${tile.price}</span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="flex justify-end gap-2 pt-2">
-          <button
-            onClick={onClose}
-            className="rounded-xl bg-slate-700/70 hover:bg-slate-600 px-4 py-2 text-xs font-bold text-slate-200 transition"
-          >
-            {EN.declineOffer}
-          </button>
-          <button
-            disabled={!canSend}
-            onClick={() => {
-              if (!selectedPartner) return;
-              onDispatch({
-                type: 'PROPOSE_TRADE',
-                playerId: myPlayerId,
-                offer: {
-                  fromPlayerId: myPlayerId,
-                  toPlayerId: selectedPartner.id,
-                  offerCash,
-                  offerPropertyIndices: offerProps,
-                  requestCash,
-                  requestPropertyIndices: requestProps,
-                },
-              });
-              onClose();
-            }}
-            className="rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2 text-xs font-extrabold text-white transition shadow-lg shadow-sky-500/20"
-          >
-            {EN.sendOffer}
-          </button>
-        </div>
-      </div>
-    </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MqttClient } from 'mqtt';
 import { computeBotAction } from '@/lib/bot';
-import { createInitialGameState, reduceGameState } from '@/lib/engine';
+import { createInitialGameState, getTurnClockKey, reduceGameState } from '@/lib/engine';
 import { GameAction, GameState, Player } from '@/types/game';
 
 type WireAction = {
-  type: 'ACTION';
+  type: 'ACTION' | 'ACTION_REQUEST';
   actionId: string;
-  senderId: string;
   action: GameAction;
+  version?: number;
 };
 
 type WireJoinReq = {
@@ -43,6 +43,7 @@ interface UseRoomSyncOptions {
   playerName: string;
   playerColorId: string;
   isHostIntent: boolean;
+  boardAnimatingRef: { readonly current: boolean };
 }
 
 const STORAGE_PREFIX = 'bankalhaz_room_';
@@ -60,11 +61,15 @@ function topicsFor(roomCode: string) {
   };
 }
 
-function prepareAction(action: GameAction, cur: GameState): GameAction {
-  if (action.type === 'ROLL_DICE' && !action.rolledDice) {
+function prepareAction(action: GameAction, cur: GameState, actionId: string): GameAction {
+  if (action.type === 'PROPOSE_TRADE' || action.type === 'TRANSFER_CASH') {
+    return { ...action, tradeId: action.tradeId ?? actionId, createdAt: action.createdAt ?? Date.now() };
+  }
+  if (action.type === 'ROLL_DICE') {
     return {
       ...action,
-      rolledDice: [
+      expectedRollSeq: action.expectedRollSeq ?? cur.rollSeq,
+      rolledDice: action.rolledDice ?? [
         Math.floor(Math.random() * 6) + 1,
         Math.floor(Math.random() * 6) + 1,
       ],
@@ -80,12 +85,22 @@ function prepareAction(action: GameAction, cur: GameState): GameAction {
   return action;
 }
 
+function shouldPublishSnapshot(previous: GameState, next: GameState): boolean {
+  return (
+    next.status !== previous.status ||
+    next.status === 'lobby' ||
+    previous.trades !== next.trades ||
+    previous.pendingTrade !== next.pendingTrade
+  );
+}
+
 export function useRoomSync({
   roomCode,
   playerId,
   playerName,
   playerColorId,
   isHostIntent,
+  boardAnimatingRef,
 }: UseRoomSyncOptions) {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('connecting');
@@ -127,35 +142,47 @@ export function useRoomSync({
   }, []);
 
   const broadcastAction = useCallback(
-    (rawAction: GameAction) => {
+    (rawAction: GameAction, requestedId?: string) => {
       const cur = stateRef.current;
-      if (!cur) return;
-      const action = prepareAction(rawAction, cur);
+      if (!cur) return false;
+      const actionId = requestedId ?? `act-${playerId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      if (seenActionsRef.current.has(actionId)) return false;
+      const action = prepareAction(rawAction, cur, actionId);
       const next = reduceGameState(cur, action);
-      if (next === cur) return;
+      if (next === cur) return false;
 
-      const actionId = `act-${playerId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const client = clientRef.current;
+      // The coordinator orders online actions so two trades cannot spend the same cash
+      // or transfer the same property in different orders on different devices.
+      if (!isCoordinatorRef.current) {
+        if (!client?.connected) return false;
+        const msg: WireAction = { type: 'ACTION_REQUEST', actionId, action };
+        client.publish(topicsRef.current.actions, JSON.stringify(msg), { qos: 0, retain: false });
+        return true;
+      }
+
       seenActionsRef.current.add(actionId);
       if (seenActionsRef.current.size > 200) {
         const first = seenActionsRef.current.values().next().value;
         if (first) seenActionsRef.current.delete(first);
       }
-
       stateRef.current = next;
       setGameState(next);
-      setTimeout(() => persistState(next), 0);
+      setTimeout(() => {
+        if (stateRef.current === next) persistState(next);
+      }, 0);
 
-      const client = clientRef.current;
       if (client && client.connected) {
-        const msg: WireAction = { type: 'ACTION', actionId, senderId: playerId, action };
+        const msg: WireAction = { type: 'ACTION', actionId, action, version: next.version };
         client.publish(topicsRef.current.actions, JSON.stringify(msg), {
           qos: 0,
           retain: false,
         });
         if (isCoordinatorRef.current) {
-          publishSnapshot(next, next.status === 'lobby');
+          publishSnapshot(next, action.type === 'TRANSFER_HOST' || shouldPublishSnapshot(cur, next));
         }
       }
+      return true;
     },
     [persistState, playerId, publishSnapshot]
   );
@@ -172,6 +199,7 @@ export function useRoomSync({
     let joinRetryTimer: ReturnType<typeof setInterval> | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastSyncRequestAt = 0;
 
     const cleanRoomCode = roomCode.toUpperCase();
     const topics = topicsFor(cleanRoomCode);
@@ -263,6 +291,19 @@ export function useRoomSync({
       });
       clientRef.current = client;
 
+      const requestRoomState = () => {
+        if (!client.connected) return;
+        const req: WireJoinReq = {
+          type: 'JOIN_REQ',
+          player: {
+            id: playerId,
+            name: playerName || 'Player',
+            colorId: playerColorId || 'gold',
+          },
+        };
+        client.publish(topics.join, JSON.stringify(req), { qos: 0, retain: false });
+      };
+
       client.on('connect', () => {
         if (cancelled) return;
         lastSeenRef.current.set(playerId, Date.now());
@@ -281,27 +322,19 @@ export function useRoomSync({
             if (heartbeatTimer) clearInterval(heartbeatTimer);
             heartbeatTimer = setInterval(sendHeartbeat, 2000);
 
-            if (startAsCreator) {
+            if (isCoordinatorRef.current) {
               setConnStatus('connected');
               setErrorMsg(null);
               if (stateRef.current) {
                 publishSnapshot(stateRef.current, true);
               }
             } else {
+              requestRoomState();
+              if (joinedRef.current) return;
               const sendJoinReq = () => {
-                if (!client.connected || joinedRef.current) return;
-                const req: WireJoinReq = {
-                  type: 'JOIN_REQ',
-                  player: {
-                    id: playerId,
-                    name: playerName || 'Player',
-                    colorId: playerColorId || 'gold',
-                  },
-                };
-                client.publish(topics.join, JSON.stringify(req), { qos: 0, retain: false });
+                if (!joinedRef.current) requestRoomState();
               };
 
-              sendJoinReq();
               if (joinRetryTimer) clearInterval(joinRetryTimer);
               joinRetryTimer = setInterval(sendJoinReq, 1200);
 
@@ -334,7 +367,7 @@ export function useRoomSync({
             return;
           }
 
-          // Any online player in the room can admit a joining player (zero host bottleneck!)
+          // The coordinator admits players and sends them the latest room state.
           if (topic === topics.join) {
             const req = raw as WireJoinReq;
             const cur = stateRef.current;
@@ -367,34 +400,42 @@ export function useRoomSync({
               return;
             }
 
-            // First online player admits immediately, or anyone after 500ms if coordinator lagged
             if (isCoordinatorRef.current) {
               if (existing && existing.connected) {
                 publishSnapshot(cur, true);
               } else {
                 broadcastAction({ type: 'JOIN_PLAYER', player: req.player });
               }
-            } else {
-              setTimeout(() => {
-                const latest = stateRef.current;
-                if (!latest || cancelled) return;
-                const alreadyIn = latest.players.some((p) => p.id === req.player.id && p.connected);
-                if (!alreadyIn) {
-                  broadcastAction({ type: 'JOIN_PLAYER', player: req.player });
-                }
-              }, 600);
             }
             return;
           }
 
-          // Direct 1-hop broadcast action from ANY player!
+          // Apply committed actions in coordinator order.
           if (topic === topics.actions) {
             const msg = raw as WireAction;
-            if (seenActionsRef.current.has(msg.actionId)) return;
-            seenActionsRef.current.add(msg.actionId);
-
+            if (msg.type === 'ACTION_REQUEST') {
+              if (isCoordinatorRef.current) broadcastAction(msg.action, msg.actionId);
+              return;
+            }
+            if (msg.type !== 'ACTION') return;
             const cur = stateRef.current;
             if (!cur) return;
+            if (msg.version !== undefined && msg.version > cur.version + 1) {
+              const now = Date.now();
+              if (now - lastSyncRequestAt >= 1000) {
+                lastSyncRequestAt = now;
+                requestRoomState();
+              }
+              return;
+            }
+            if (msg.version !== undefined && msg.version <= cur.version) return;
+            if (seenActionsRef.current.has(msg.actionId)) return;
+            seenActionsRef.current.add(msg.actionId);
+            if (seenActionsRef.current.size > 200) {
+              const first = seenActionsRef.current.values().next().value;
+              if (first) seenActionsRef.current.delete(first);
+            }
+
             const next = reduceGameState(cur, msg.action);
             if (next !== cur) {
               stateRef.current = next;
@@ -409,9 +450,11 @@ export function useRoomSync({
                 }
                 setGameState(next);
               }
-              setTimeout(() => persistState(next), 0);
+              setTimeout(() => {
+                if (stateRef.current === next) persistState(next);
+              }, 0);
               if (isCoordinatorRef.current) {
-                publishSnapshot(next, next.status === 'lobby');
+                publishSnapshot(next, shouldPublishSnapshot(cur, next));
               }
             }
             return;
@@ -440,6 +483,7 @@ export function useRoomSync({
                 if (!cur || msg.state.version > cur.version) {
                   stateRef.current = msg.state;
                   setGameState(msg.state);
+                  persistState(msg.state);
                 }
               } else if (!cur && msg.state.status === 'lobby') {
                 // Pre-load lobby state silently so incoming JOIN_PLAYER actions apply immediately
@@ -499,14 +543,15 @@ export function useRoomSync({
   ]);
 
   const gameStatus = gameState?.status;
+  const hasGame = Boolean(gameState);
 
   // Dynamic Coordinator Election (anyone with a healthy connection can manage timers & bots; if creator lags/drops, next player takes over seamlessly)
   useEffect(() => {
-    if (!gameState) return;
+    if (!hasGame) return;
 
     const electTimer = setInterval(() => {
       const cur = stateRef.current;
-      if (!cur) return;
+      if (!cur || !clientRef.current?.connected) return;
 
       const now = Date.now();
       const onlineHumans = cur.players.filter(
@@ -536,7 +581,7 @@ export function useRoomSync({
     }, 2000);
 
     return () => clearInterval(electTimer);
-  }, [gameState, playerId, broadcastAction]);
+  }, [hasGame, playerId, broadcastAction]);
 
   // Coordinator handles 30s turn timeout, 7s auction finish, and AI bots using its OWN local clock (immune to clock skew!)
   const auctionClockRef = useRef<{ key: string; deadline: number } | null>(null);
@@ -549,6 +594,12 @@ export function useRoomSync({
     const timer = setInterval(() => {
       const cur = stateRef.current;
       if (!cur || cur.status !== 'playing' || !isCoordinatorRef.current) return;
+
+      if (boardAnimatingRef.current) {
+        turnClockRef.current = null;
+        auctionClockRef.current = null;
+        return;
+      }
 
       const now = Date.now();
 
@@ -565,8 +616,8 @@ export function useRoomSync({
         }
       } else {
         auctionClockRef.current = null;
-        if (cur.turnEndsAt) {
-          const tKey = `${cur.currentTurnIndex}-${cur.phase}-${cur.rollSeq}-${cur.version}`;
+        const tKey = getTurnClockKey(cur);
+        if (tKey) {
           if (!turnClockRef.current || turnClockRef.current.key !== tKey) {
             turnClockRef.current = { key: tKey, deadline: now + 30000 };
           }
@@ -575,6 +626,8 @@ export function useRoomSync({
             broadcastAction({ type: 'TURN_TIMEOUT', expectedVersion: cur.version });
             return;
           }
+        } else {
+          turnClockRef.current = null;
         }
       }
 
@@ -588,7 +641,7 @@ export function useRoomSync({
     }, 150);
 
     return () => clearInterval(timer);
-  }, [isCoordinator, gameStatus, broadcastAction]);
+  }, [isCoordinator, gameStatus, broadcastAction, boardAnimatingRef]);
 
   return {
     gameState,

@@ -3,7 +3,9 @@ import {
   canBuildOnTile,
   canMortgageTile,
   canSellHouseOnTile,
+  canSellPropertyTile,
   canUnmortgageTile,
+  getTrades,
   getUnmortgageCost,
   ownsFullCountry,
 } from '@/lib/engine';
@@ -13,24 +15,25 @@ export function computeBotAction(state: GameState): GameAction | null {
   if (state.status !== 'playing') return null;
 
   // 1. Handle pending trade addressed to any bot
-  if (state.pendingTrade) {
-    const target = state.players.find((p) => p.id === state.pendingTrade!.toPlayerId);
-    if (target?.isBot) {
+  for (const trade of getTrades(state)) {
+    if (trade.status !== 'pending') continue;
+    const target = state.players.find((p) => p.id === trade.toPlayerId);
+    if (target?.isBot && !target.bankrupt) {
       const map = getMap(state.settings.mapId);
-      const offerPropVal = state.pendingTrade.offerPropertyIndices.reduce(
+      const offerPropVal = trade.offerPropertyIndices.reduce(
         (acc, idx) => acc + (map.tiles[idx]?.price ?? 0),
         0
       );
-      const reqPropVal = state.pendingTrade.requestPropertyIndices.reduce(
+      const reqPropVal = trade.requestPropertyIndices.reduce(
         (acc, idx) => acc + (map.tiles[idx]?.price ?? 0) * 1.15,
         0
       );
-      const offerTotal = state.pendingTrade.offerCash + offerPropVal;
-      const reqTotal = state.pendingTrade.requestCash + reqPropVal;
+      const offerTotal = trade.offerCash + offerPropVal;
+      const reqTotal = trade.requestCash + reqPropVal;
       return {
         type: 'RESPOND_TRADE',
         playerId: target.id,
-        tradeId: state.pendingTrade.id,
+        tradeId: trade.id,
         accept: offerTotal >= reqTotal,
       };
     }
@@ -60,6 +63,18 @@ export function computeBotAction(state: GameState): GameAction | null {
   // 3. Handle active bot's turn
   const current: Player | undefined = state.players[state.currentTurnIndex];
   if (!current || !current.isBot || current.bankrupt) return null;
+
+  if (current.cash < 0) {
+    const owned = Object.keys(state.properties).map(Number)
+      .filter((idx) => state.properties[idx].ownerId === current.id);
+    const building = owned.find((idx) => canSellHouseOnTile(state, current.id, idx));
+    if (building !== undefined) return { type: 'SELL_HOUSE', playerId: current.id, tileIndex: building };
+    const mortgage = owned.find((idx) => canMortgageTile(state, current.id, idx));
+    if (mortgage !== undefined) return { type: 'MORTGAGE_PROPERTY', playerId: current.id, tileIndex: mortgage };
+    const property = owned.find((idx) => canSellPropertyTile(state, current.id, idx).ok);
+    if (property !== undefined) return { type: 'SELL_PROPERTY', playerId: current.id, tileIndex: property };
+    return { type: 'DECLARE_BANKRUPTCY', playerId: current.id };
+  }
 
   const map = getMap(state.settings.mapId);
 
@@ -91,26 +106,6 @@ export function computeBotAction(state: GameState): GameAction | null {
   }
 
   if (state.phase === 'post_roll') {
-    // Recover from debt if possible
-    if (current.cash < 0) {
-      for (const [idxStr, ownership] of Object.entries(state.properties)) {
-        const idx = Number(idxStr);
-        if (ownership.ownerId === current.id && canSellHouseOnTile(state, current.id, idx)) {
-          return { type: 'SELL_HOUSE', playerId: current.id, tileIndex: idx };
-        }
-      }
-      for (const [idxStr, ownership] of Object.entries(state.properties)) {
-        const idx = Number(idxStr);
-        if (ownership.ownerId === current.id && canMortgageTile(state, current.id, idx)) {
-          return { type: 'MORTGAGE_PROPERTY', playerId: current.id, tileIndex: idx };
-        }
-      }
-      const hasAnyAssets = Object.values(state.properties).some((p) => p.ownerId === current.id);
-      if (!hasAnyAssets && current.cash < -250) {
-        return { type: 'DECLARE_BANKRUPTCY', playerId: current.id };
-      }
-    }
-
     // Unmortgage if plenty of cash
     if (current.cash > 300) {
       for (const [idxStr, ownership] of Object.entries(state.properties)) {

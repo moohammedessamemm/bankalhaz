@@ -106,16 +106,25 @@ export interface AuctionState {
   active: boolean;
 }
 
-export interface TradeOffer {
-  id: string;
+export interface TradeTerms {
   fromPlayerId: string;
   toPlayerId: string;
   offerCash: number;
   offerPropertyIndices: number[];
   requestCash: number;
   requestPropertyIndices: number[];
-  status: 'pending' | 'accepted' | 'declined';
+}
+
+export interface TradeOffer extends TradeTerms {
+  id: string;
+  kind?: 'cash_transfer';
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
   createdAt: number;
+}
+
+interface TradeSubmission {
+  tradeId?: string;
+  createdAt?: number;
 }
 
 export type CardAction =
@@ -145,6 +154,7 @@ export type TurnPhase =
   | 'rolling'
   | 'awaiting_buy'
   | 'auction'
+  | 'awaiting_jail_release'
   | 'post_roll'
   | 'game_over';
 
@@ -179,7 +189,9 @@ export interface GameState {
   properties: Record<number, PropertyOwnership>;
   vacationCash: number;
   auction: AuctionState | null;
-  pendingTrade: TradeOffer | null;
+  trades?: TradeOffer[];
+  /** Pending offer in saves created before the trade list. */
+  pendingTrade?: TradeOffer | null;
   lastCard: (GameCard & { playerName: string; playerId: string }) | null;
   logs: LogEntry[];
   chat: ChatMessage[];
@@ -195,7 +207,7 @@ export type GameAction =
   | { type: 'JOIN_PLAYER'; player: { id: string; name: string; colorId: string } }
   | { type: 'REMOVE_PLAYER'; playerId: string; targetId: string }
   | { type: 'START_GAME'; playerId: string; shuffledIds?: string[] }
-  | { type: 'ROLL_DICE'; playerId: string; rolledDice?: [number, number] }
+  | { type: 'ROLL_DICE'; playerId: string; rolledDice?: [number, number]; expectedRollSeq?: number }
   | { type: 'PAY_JAIL_FINE'; playerId: string }
   | { type: 'USE_JAIL_CARD'; playerId: string }
   | { type: 'BUY_PROPERTY'; playerId: string }
@@ -208,8 +220,10 @@ export type GameAction =
   | { type: 'SELL_PROPERTY'; playerId: string; tileIndex: number }
   | { type: 'MORTGAGE_PROPERTY'; playerId: string; tileIndex: number }
   | { type: 'UNMORTGAGE_PROPERTY'; playerId: string; tileIndex: number }
-  | { type: 'PROPOSE_TRADE'; playerId: string; offer: Omit<TradeOffer, 'id' | 'status' | 'createdAt'> }
+  | ({ type: 'PROPOSE_TRADE'; playerId: string; offer: TradeTerms } & TradeSubmission)
+  | ({ type: 'TRANSFER_CASH'; playerId: string; toPlayerId: string; amount: number } & TradeSubmission)
   | { type: 'RESPOND_TRADE'; playerId: string; tradeId: string; accept: boolean }
+  | { type: 'CANCEL_TRADE'; playerId: string; tradeId: string }
   | { type: 'END_TURN'; playerId: string }
   | { type: 'TURN_TIMEOUT'; expectedVersion?: number }
   | { type: 'TRANSFER_HOST'; newHostId: string; disconnectedId?: string }

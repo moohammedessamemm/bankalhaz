@@ -10,6 +10,7 @@ import {
   Player,
   TileData,
   TradeOffer,
+  TradeTerms,
 } from '@/types/game';
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -72,7 +73,7 @@ export function createInitialGameState(roomCode: string, hostPlayer: Player): Ga
     properties: {},
     vacationCash: 0,
     auction: null,
-    pendingTrade: null,
+    trades: [],
     lastCard: null,
     logs: [
       {
@@ -222,6 +223,82 @@ export function isPropertyTradable(state: GameState, tileIndex: number): boolean
   return true;
 }
 
+export function getTrades(state: GameState): TradeOffer[] {
+  return state.trades ?? (state.pendingTrade ? [state.pendingTrade] : []);
+}
+
+function cancelPendingTrades(state: GameState, playerId?: string): GameState {
+  const trades = getTrades(state);
+  const shouldCancel = (trade: TradeOffer) => trade.status === 'pending' &&
+    (!playerId || trade.fromPlayerId === playerId || trade.toPlayerId === playerId);
+  if (!trades.some(shouldCancel)) return state;
+  return {
+    ...state,
+    trades: trades.map((trade) => shouldCancel(trade) ? { ...trade, status: 'cancelled' } : trade),
+    pendingTrade: null,
+  };
+}
+
+function canTrade(state: GameState, trade: TradeTerms): boolean {
+  const from = state.players.find((p) => p.id === trade.fromPlayerId);
+  const to = state.players.find((p) => p.id === trade.toPlayerId);
+  if (!from || !to || from.bankrupt || to.bankrupt || from.id === to.id) return false;
+
+  const canOffer = (player: Player, cash: number, properties: number[]) =>
+    Number.isSafeInteger(cash) &&
+    cash >= 0 &&
+    cash <= Math.max(0, player.cash) &&
+    new Set(properties).size === properties.length &&
+    properties.every(
+      (idx) => state.properties[idx]?.ownerId === player.id && isPropertyTradable(state, idx)
+    );
+
+  return (
+    canOffer(from, trade.offerCash, trade.offerPropertyIndices) &&
+    canOffer(to, trade.requestCash, trade.requestPropertyIndices) &&
+    Boolean(
+      trade.offerCash ||
+      trade.requestCash ||
+      trade.offerPropertyIndices.length ||
+      trade.requestPropertyIndices.length
+    )
+  );
+}
+
+function applyTrade(state: GameState, trade: TradeOffer): GameState {
+  const properties = { ...state.properties };
+  for (const idx of trade.offerPropertyIndices) {
+    properties[idx] = { ...properties[idx], ownerId: trade.toPlayerId };
+  }
+  for (const idx of trade.requestPropertyIndices) {
+    properties[idx] = { ...properties[idx], ownerId: trade.fromPlayerId };
+  }
+  return {
+    ...state,
+    players: state.players.map((p) => {
+      if (p.id === trade.fromPlayerId) return { ...p, cash: p.cash - trade.offerCash + trade.requestCash };
+      if (p.id === trade.toPlayerId) return { ...p, cash: p.cash + trade.offerCash - trade.requestCash };
+      return p;
+    }),
+    properties,
+  };
+}
+
+export function getTurnClockKey(state: GameState): string {
+  const current = state.players[state.currentTurnIndex];
+  if (
+    state.status !== 'playing' ||
+    state.phase === 'auction' ||
+    state.phase === 'awaiting_jail_release' ||
+    !current ||
+    current.cash < 0 ||
+    !state.turnEndsAt
+  ) {
+    return '';
+  }
+  return `${current.id}-${state.phase}-${state.rollSeq}-${state.turnEndsAt}`;
+}
+
 export function calculateRent(
   state: GameState,
   tileIndex: number,
@@ -303,7 +380,7 @@ function advanceTurnToNext(state: GameState): GameState {
       guard++;
       continue;
     }
-    if (candidate.skipTurns > 0) {
+    if (candidate.skipTurns > 0 && candidate.cash >= 0) {
       working = {
         ...working,
         players: working.players.map((p) =>
@@ -326,6 +403,7 @@ function advanceTurnToNext(state: GameState): GameState {
     canRollAgain: false,
     turnEndsAt: Date.now() + 30000,
     auction: null,
+    lastCard: null,
   };
 }
 
@@ -705,6 +783,41 @@ function resolveLanding(
 }
 
 export function reduceGameState(state: GameState, action: GameAction): GameState {
+  const next = applyGameAction(state, action);
+  if (state.status === 'playing' && next.status === 'finished') return cancelPendingTrades(next);
+  if (next === state || next.status !== 'playing') return next;
+
+  const current = next.players[next.currentTurnIndex];
+  const previous = state.players[state.currentTurnIndex];
+  if (!current || current.id !== previous?.id || previous.cash >= 0 || current.cash < 0) return next;
+
+  if (next.phase === 'awaiting_jail_release') {
+    const sum = next.dice[0] + next.dice[1];
+    const position = (current.position + sum) % getMap(next.settings.mapId).tiles.length;
+    const released = {
+      ...next,
+      players: next.players.map((p) =>
+        p.id === current.id ? { ...p, inPrison: false, prisonTurns: 0, position } : p
+      ),
+      turnEndsAt: Date.now() + 30000,
+    };
+    return resolveLanding(released, current.id, position, sum);
+  }
+
+  if (next.phase === 'waiting_roll' && current.skipTurns > 0) {
+    const skipped = {
+      ...next,
+      players: next.players.map((p) =>
+        p.id === current.id ? { ...p, skipTurns: p.skipTurns - 1 } : p
+      ),
+    };
+    return advanceTurnToNext(addLog(skipped, `${current.name} is paused and skipped this turn.`, 'warn'));
+  }
+
+  return { ...next, turnEndsAt: Date.now() + 30000 };
+}
+
+function applyGameAction(state: GameState, action: GameAction): GameState {
   const bump = (s: GameState): GameState => ({ ...s, version: s.version + 1 });
 
   switch (action.type) {
@@ -868,6 +981,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         properties: {},
         vacationCash: 0,
         auction: null,
+        trades: [],
         pendingTrade: null,
         lastCard: null,
         winnerId: null,
@@ -880,7 +994,8 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
     case 'ROLL_DICE': {
       if (state.status !== 'playing') return state;
       const current = state.players[state.currentTurnIndex];
-      if (!current || current.id !== action.playerId) return state;
+      if (!current || current.id !== action.playerId || current.cash < 0) return state;
+      if (action.expectedRollSeq !== undefined && action.expectedRollSeq !== state.rollSeq) return state;
       if (state.phase !== 'waiting_roll' && !(state.phase === 'post_roll' && state.canRollAgain)) {
         return state;
       }
@@ -921,22 +1036,32 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
         const attempts = current.prisonTurns + 1;
         if (attempts >= 3) {
+          const canLeave = current.cash >= 50;
           const newPos = (current.position + sum) % len;
           next = {
             ...next,
             players: next.players.map((p) =>
               p.id === current.id
-                ? { ...p, inPrison: false, prisonTurns: 0, cash: p.cash - 50, position: newPos }
+                ? {
+                    ...p,
+                    inPrison: !canLeave,
+                    prisonTurns: canLeave ? 0 : attempts,
+                    cash: p.cash - 50,
+                    position: canLeave ? newPos : p.position,
+                  }
                 : p
             ),
             vacationCash: next.settings.vacationCash ? next.vacationCash + 50 : next.vacationCash,
+            phase: canLeave ? 'post_roll' : 'awaiting_jail_release',
           };
           next = addLog(
             next,
-            `${current.name} rolled (${d1}+${d2}), paid $50 fine after 3 turns, and left prison`,
+            canLeave
+              ? `${current.name} rolled (${d1}+${d2}), paid the $50 fine, and left prison`
+              : `${current.name} owes $${50 - current.cash} of the prison fine before moving`,
             'warn'
           );
-          return bump(resolveLanding(next, current.id, newPos, sum));
+          return bump(canLeave ? resolveLanding(next, current.id, newPos, sum) : next);
         }
 
         next = {
@@ -1014,6 +1139,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       if (
         !current ||
         current.id !== action.playerId ||
+        current.cash < 0 ||
         !current.inPrison ||
         current.getOutOfPrisonCards <= 0 ||
         state.phase !== 'waiting_roll'
@@ -1058,7 +1184,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
     case 'SKIP_PROPERTY': {
       if (state.status !== 'playing' || state.phase !== 'awaiting_buy') return state;
       const current = state.players[state.currentTurnIndex];
-      if (!current || current.id !== action.playerId) return state;
+      if (!current || current.id !== action.playerId || current.cash < 0) return state;
       const map = getMap(state.settings.mapId);
       const tile = map.tiles[current.position];
       if (state.settings.auction) {
@@ -1144,6 +1270,13 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
 
       if (highestBidderId && currentBid > 0) {
         const winner = state.players.find((p) => p.id === highestBidderId);
+        if (!winner || winner.bankrupt || winner.cash < currentBid) {
+          return bump(addLog(
+            { ...state, auction: null, turnEndsAt: Date.now() + 30000, phase: 'post_roll' },
+            `Auction for ${tile?.name ?? ''} closed because the winning bid could not be paid`,
+            'warn'
+          ));
+        }
         const next: GameState = {
           ...state,
           players: state.players.map((p) =>
@@ -1304,98 +1437,90 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       );
     }
 
-    case 'PROPOSE_TRADE': {
-      if (state.status !== 'playing' || state.pendingTrade) return state;
-      const { offer } = action;
-      const from = state.players.find((p) => p.id === offer.fromPlayerId);
-      const to = state.players.find((p) => p.id === offer.toPlayerId);
-      if (!from || !to || from.bankrupt || to.bankrupt || from.id === to.id) return state;
-      if (offer.offerCash < 0 || offer.requestCash < 0) return state;
-      if (offer.offerCash > Math.max(0, from.cash) || offer.requestCash > Math.max(0, to.cash)) return state;
+    case 'PROPOSE_TRADE':
+    case 'TRANSFER_CASH': {
+      if (state.status !== 'playing') return state;
+      const isTransfer = action.type === 'TRANSFER_CASH';
+      const offer: TradeTerms = isTransfer
+        ? {
+            fromPlayerId: action.playerId,
+            toPlayerId: action.toPlayerId,
+            offerCash: action.amount,
+            offerPropertyIndices: [],
+            requestCash: 0,
+            requestPropertyIndices: [],
+          }
+        : action.offer;
+      if (offer.fromPlayerId !== action.playerId || !canTrade(state, offer)) return state;
 
-      const validOfferProps = offer.offerPropertyIndices.every(
-        (idx) => state.properties[idx]?.ownerId === from.id && isPropertyTradable(state, idx)
-      );
-      const validRequestProps = offer.requestPropertyIndices.every(
-        (idx) => state.properties[idx]?.ownerId === to.id && isPropertyTradable(state, idx)
-      );
-      if (!validOfferProps || !validRequestProps) return state;
-
-      const hasAnyValue =
-        offer.offerCash > 0 ||
-        offer.requestCash > 0 ||
-        offer.offerPropertyIndices.length > 0 ||
-        offer.requestPropertyIndices.length > 0;
-      if (!hasAnyValue) return state;
-
+      const trades = getTrades(state);
+      const id = action.tradeId ?? `trade-${state.version + 1}-${action.playerId}`;
+      if (trades.some((trade) => trade.id === id)) return state;
       const trade: TradeOffer = {
         ...offer,
-        id: makeId('trade'),
-        status: 'pending',
-        createdAt: Date.now(),
+        id,
+        ...(isTransfer ? { kind: 'cash_transfer' } : {}),
+        status: isTransfer ? 'accepted' : 'pending',
+        createdAt: action.createdAt ?? Date.now(),
       };
-
+      const from = state.players.find((p) => p.id === trade.fromPlayerId)!;
+      const to = state.players.find((p) => p.id === trade.toPlayerId)!;
+      const next = isTransfer ? applyTrade(state, trade) : state;
       return bump(
-        addLog({ ...state, pendingTrade: trade }, `${from.name} sent a trade offer to ${to.name}`, 'special')
+        addLog(
+          { ...next, trades: [trade, ...trades], pendingTrade: null },
+          isTransfer
+            ? `${from.name} sent $${trade.offerCash} to ${to.name}`
+            : `${from.name} sent a trade offer to ${to.name}`,
+          isTransfer ? 'good' : 'special'
+        )
       );
     }
 
-    case 'RESPOND_TRADE': {
-      const trade = state.pendingTrade;
-      if (!trade || trade.id !== action.tradeId || trade.toPlayerId !== action.playerId) {
-        return state;
-      }
+    case 'RESPOND_TRADE':
+    case 'CANCEL_TRADE': {
+      if (state.status !== 'playing') return state;
+      const trades = getTrades(state);
+      const trade = trades.find((offer) => offer.id === action.tradeId);
+      if (!trade || trade.status !== 'pending') return state;
+      const cancels = action.type === 'CANCEL_TRADE';
+      if (action.playerId !== (cancels ? trade.fromPlayerId : trade.toPlayerId)) return state;
+
       const from = state.players.find((p) => p.id === trade.fromPlayerId);
       const to = state.players.find((p) => p.id === trade.toPlayerId);
-      if (!from || !to) return bump({ ...state, pendingTrade: null });
-
-      if (!action.accept) {
-        return bump(
-          addLog({ ...state, pendingTrade: null }, `${to.name} declined ${from.name}'s trade offer`, 'info')
-        );
+      let status: TradeOffer['status'];
+      let message: string;
+      if (cancels) {
+        status = 'cancelled';
+        message = `${from?.name ?? 'The sender'} withdrew the trade offer`;
+      } else if (!action.accept) {
+        status = 'declined';
+        message = `${to?.name ?? 'The recipient'} declined ${from?.name ?? 'the sender'}'s trade offer`;
+      } else if (!canTrade(state, trade)) {
+        status = 'cancelled';
+        message = 'Trade cancelled because the cash or properties are no longer available';
+      } else {
+        status = 'accepted';
+        message = `Trade completed between ${from!.name} and ${to!.name}!`;
       }
-
-      if (trade.offerCash > Math.max(0, from.cash) || trade.requestCash > Math.max(0, to.cash)) {
-        return bump(
-          addLog({ ...state, pendingTrade: null }, `Trade cancelled due to insufficient funds`, 'warn')
-        );
-      }
-
-      const updatedProps = { ...state.properties };
-      trade.offerPropertyIndices.forEach((idx) => {
-        if (updatedProps[idx]) {
-          updatedProps[idx] = { ...updatedProps[idx], ownerId: to.id };
-        }
-      });
-      trade.requestPropertyIndices.forEach((idx) => {
-        if (updatedProps[idx]) {
-          updatedProps[idx] = { ...updatedProps[idx], ownerId: from.id };
-        }
-      });
-
-      const next: GameState = {
-        ...state,
-        players: state.players.map((p) => {
-          if (p.id === from.id) {
-            return { ...p, cash: p.cash - trade.offerCash + trade.requestCash };
-          }
-          if (p.id === to.id) {
-            return { ...p, cash: p.cash + trade.offerCash - trade.requestCash };
-          }
-          return p;
-        }),
-        properties: updatedProps,
-        pendingTrade: null,
-      };
+      const next = status === 'accepted' ? applyTrade(state, trade) : state;
       return bump(
-        addLog(next, `Trade completed between ${from.name} and ${to.name}!`, 'good')
+        addLog(
+          {
+            ...next,
+            trades: trades.map((offer) => offer.id === trade.id ? { ...trade, status } : offer),
+            pendingTrade: null,
+          },
+          message,
+          status === 'accepted' ? 'good' : 'info'
+        )
       );
     }
 
     case 'END_TURN': {
       if (state.status !== 'playing') return state;
       const current = state.players[state.currentTurnIndex];
-      if (!current || current.id !== action.playerId) return state;
+      if (!current || current.id !== action.playerId || current.cash < 0) return state;
       if (state.phase !== 'post_roll') return state;
       const next = advanceTurnToNext(state);
       const nextPlayer = next.players[next.currentTurnIndex];
@@ -1414,7 +1539,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         return state;
       }
       const current = state.players[state.currentTurnIndex];
-      if (!current) return state;
+      if (!current || current.cash < 0 || state.phase === 'awaiting_jail_release') return state;
       const logged = addLog(
         state,
         `${current.name} ran out of time (30s) — Turn auto-ended!`,
@@ -1447,7 +1572,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
     case 'DECLARE_BANKRUPTCY': {
       if (state.status !== 'playing') return state;
       const target = state.players.find((p) => p.id === action.playerId);
-      if (!target || target.bankrupt) return state;
+      if (!target || target.bankrupt || target.cash >= 0) return state;
 
       const updatedProps: typeof state.properties = {};
       Object.entries(state.properties).forEach(([k, v]) => {
@@ -1463,6 +1588,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         ),
         properties: updatedProps,
       };
+      next = cancelPendingTrades(next, target.id);
       next = addLog(next, `${target.name} declared bankruptcy!`, 'bad');
 
       if (next.players[next.currentTurnIndex]?.id === target.id) {
@@ -1525,6 +1651,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
         properties: {},
         vacationCash: 0,
         auction: null,
+        trades: [],
         pendingTrade: null,
         lastCard: null,
         turnEndsAt: null,

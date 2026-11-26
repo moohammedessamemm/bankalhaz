@@ -2,10 +2,11 @@
 
 interface Dice3DProps {
   dice: [number, number];
-  rolling?: boolean;
   rollSeq?: number;
   size?: 'sm' | 'lg';
 }
+
+export const DICE_ROLL_MS = 480;
 
 const PIP_POSITIONS: Record<number, number[]> = {
   1: [4],
@@ -96,7 +97,7 @@ function CubeDie({
           height: cubePx,
           transformStyle: 'preserve-3d',
           transform: `rotateX(${spinX}deg) rotateY(${spinY}deg)`,
-          transition: 'transform 480ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: `transform ${DICE_ROLL_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
         }}
         className="relative"
       >

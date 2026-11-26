@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   Bot,
   Building2,
+  ClipboardList,
   Check,
   Copy,
   Crown,
@@ -21,6 +22,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { AuctionModal } from '@/components/AuctionModal';
+import { DICE_ROLL_MS } from '@/components/Dice3D';
 import { GameBoard } from '@/components/GameBoard';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
 import { PropertiesModal } from '@/components/PropertiesModal';
@@ -30,13 +32,37 @@ import { TradeModal } from '@/components/TradeModal';
 import { AVATAR_COLORS } from '@/data/avatars';
 import { EN } from '@/data/i18n';
 import { getMap } from '@/data/maps';
+import { getTrades } from '@/lib/engine';
 import { soundFX } from '@/lib/sound';
 import { useRoomSync } from '@/lib/useRoomSync';
-import { GameAction, TileData } from '@/types/game';
+import { GameState, TileData } from '@/types/game';
 
 interface RoomClientProps {
   roomCode: string;
   isHostIntent: boolean;
+}
+
+interface BoardAnimation {
+  rolled: boolean;
+  movement?: { playerId: string; from: number; path: number[] };
+}
+
+function getBoardAnimation(previous: GameState, next: GameState): BoardAnimation | null {
+  const rolled = next.rollSeq > previous.rollSeq;
+  const player = next.players.find((p) => p.id === previous.players[previous.currentTurnIndex]?.id);
+  const from = previous.players[previous.currentTurnIndex]?.position;
+  if (!player || from === undefined || player.position === from) return rolled ? { rolled } : null;
+
+  const length = getMap(next.settings.mapId).tiles.length;
+  const forward = (player.position - from + length) % length;
+  const backward = (from - player.position + length) % length;
+  const card = next.lastCard?.action;
+  const walksBackward = card?.type === 'MOVE_REL' && card.steps < 0 && backward <= 5;
+  const steps = player.inPrison ? 0 : walksBackward ? backward : forward <= 14 ? forward : 0;
+  const path = Array.from({ length: steps }, (_, index) =>
+    (from + (walksBackward ? -1 : 1) * (index + 1) + length) % length
+  );
+  return { rolled, movement: { playerId: player.id, from, path } };
 }
 
 export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
@@ -52,31 +78,18 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
 
   const [selectedTile, setSelectedTile] = useState<TileData | null>(null);
   const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null);
-  const [showTrade, setShowTrade] = useState(false);
-  const [showProps, setShowProps] = useState(false);
+  const [tradeView, setTradeView] = useState<'compose' | 'list' | null>(null);
+  const [propertiesPlayerId, setPropertiesPlayerId] = useState<string | null>(null);
   const [showAppearance, setShowAppearance] = useState(false);
   const [localNameInput, setLocalNameInput] = useState('');
   const [showLocalAdd, setShowLocalAdd] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [chatInput, setChatInput] = useState('');
-  const [rolling, setRolling] = useState(false);
-  const [visualPositions, setVisualPositions] = useState<Record<string, number>>({});
-  const [hoppingPlayerId, setHoppingPlayerId] = useState<string | null>(null);
-
-  const prevVersionRef = useRef<number>(0);
-  const prevRollSeqRef = useRef<number>(0);
-  const prevPositionsRef = useRef<Record<string, number>>({});
-  const hopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const rollingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hoppingRef = useRef<string | null>(null);
-  const justRolledLocallyRef = useRef<boolean>(false);
-
-  useEffect(() => {
-    return () => {
-      if (hopTimerRef.current) clearTimeout(hopTimerRef.current);
-      if (rollingTimerRef.current) clearTimeout(rollingTimerRef.current);
-    };
-  }, []);
+  const [previousGame, setPreviousGame] = useState<GameState | null>(null);
+  const [boardAnimation, setBoardAnimation] = useState<BoardAnimation | null>(null);
+  const [movementStep, setMovementStep] = useState(0);
+  const boardAnimatingRef = useRef(false);
+  const previousLogIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -110,126 +123,63 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
     playerName: identity?.name ?? '',
     playerColorId: identity?.colorId ?? 'sky',
     isHostIntent,
+    boardAnimatingRef,
   });
+
+  if (gameState !== previousGame) {
+    setPreviousGame(gameState);
+    if (gameState?.status !== 'playing' || previousGame?.status !== 'playing') {
+      setBoardAnimation(null);
+      setMovementStep(0);
+    } else {
+      // Hold the landing actions in the same render that receives the roll result.
+      const nextAnimation = getBoardAnimation(previousGame, gameState);
+      if (nextAnimation) {
+        setBoardAnimation(nextAnimation);
+        setMovementStep(0);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!boardAnimation) return;
+    boardAnimatingRef.current = true;
+    if (boardAnimation.rolled) soundFX.playDice();
+    const path = boardAnimation.movement?.path ?? [];
+    let step = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const advance = () => {
+      if (step === path.length) {
+        setBoardAnimation(null);
+        return;
+      }
+      step++;
+      setMovementStep(step);
+      soundFX.playStep();
+      timer = setTimeout(advance, step === path.length ? 110 : 80);
+    };
+    timer = setTimeout(advance, boardAnimation.rolled ? DICE_ROLL_MS : 0);
+    return () => {
+      clearTimeout(timer);
+      boardAnimatingRef.current = false;
+    };
+  }, [boardAnimation]);
 
   useEffect(() => {
     if (!gameState) return;
-    let raf = 0;
-
-    const didRoll = gameState.rollSeq !== prevRollSeqRef.current;
-    prevRollSeqRef.current = gameState.rollSeq;
-
-    const alreadyRolledLocally = didRoll && justRolledLocallyRef.current;
-    if (didRoll) {
-      justRolledLocallyRef.current = false;
-      if (!alreadyRolledLocally) {
-        soundFX.playDice();
-        raf = requestAnimationFrame(() => {
-          if (rollingTimerRef.current) clearTimeout(rollingTimerRef.current);
-          setRolling(true);
-          rollingTimerRef.current = setTimeout(() => {
-            setRolling(false);
-            rollingTimerRef.current = null;
-          }, 450);
-        });
-      }
-    } else if (prevVersionRef.current !== 0 && gameState.version !== prevVersionRef.current) {
-      const latestLog = gameState.logs[0];
-      if (latestLog?.text.includes('won the auction')) {
-        soundFX.playAuctionWon();
-      } else if (latestLog?.text.includes('built')) {
-        soundFX.playBuild();
-      } else if (latestLog?.text.includes('prison') || latestLog?.text.includes('Prison')) {
-        soundFX.playPrison();
-      } else if (latestLog?.text.includes('bid')) {
-        soundFX.playBid();
-      } else if (latestLog?.tone === 'good') {
-        soundFX.playCashIn();
-      } else if (latestLog?.tone === 'bad') {
-        soundFX.playCashOut();
-      }
-      if (gameState.status === 'finished') {
-        soundFX.playWin();
-      }
-    }
-    prevVersionRef.current = gameState.version;
-
-    // Step-by-step smooth token hop animation when any player's position changes
-    const mapLen = getMap(gameState.settings.mapId).tiles.length;
-    const prevPosMap = prevPositionsRef.current;
-    let movedPlayer: { id: string; path: number[] } | null = null;
-    const syncedPositions: Record<string, number> = {};
-
-    for (const p of gameState.players) {
-      syncedPositions[p.id] = p.position;
-      const prevPos = prevPosMap[p.id];
-      if (
-        gameState.status === 'playing' &&
-        prevPos !== undefined &&
-        prevPos !== p.position &&
-        !p.inPrison
-      ) {
-        const fwd = (p.position - prevPos + mapLen) % mapLen;
-        const bwd = (prevPos - p.position + mapLen) % mapLen;
-        if (bwd > 0 && bwd <= 5) {
-          const path: number[] = [];
-          for (let s = 1; s <= bwd; s++) path.push((prevPos - s + mapLen) % mapLen);
-          movedPlayer = { id: p.id, path };
-        } else if (fwd > 0 && fwd <= 14) {
-          const path: number[] = [];
-          for (let s = 1; s <= fwd; s++) path.push((prevPos + s) % mapLen);
-          movedPlayer = { id: p.id, path };
-        }
-      }
-      prevPosMap[p.id] = p.position;
-    }
-
-    if (movedPlayer && movedPlayer.path.length > 0) {
-      const { id: pid, path } = movedPlayer;
-      if (hopTimerRef.current) clearTimeout(hopTimerRef.current);
-      let stepIdx = 0;
-
-      const startHop = () => {
-        hoppingRef.current = pid;
-        setHoppingPlayerId(pid);
-        const advance = () => {
-          const tilePos = path[stepIdx];
-          setVisualPositions((prev) => ({ ...prev, [pid]: tilePos }));
-          soundFX.playStep();
-          stepIdx++;
-          if (stepIdx < path.length) {
-            hopTimerRef.current = setTimeout(advance, 80);
-          } else {
-            hopTimerRef.current = setTimeout(() => {
-              hoppingRef.current = null;
-              setHoppingPlayerId(null);
-            }, 110);
-          }
-        };
-        advance();
-      };
-
-      hopTimerRef.current = setTimeout(startHop, didRoll && !alreadyRolledLocally ? 120 : 20);
-    } else {
-      const rafSync = requestAnimationFrame(() => {
-        setVisualPositions((prev) => {
-          const next = { ...prev };
-          for (const [id, pos] of Object.entries(syncedPositions)) {
-            if (hoppingRef.current !== id) next[id] = pos;
-          }
-          return next;
-        });
-      });
-      return () => {
-        cancelAnimationFrame(rafSync);
-        if (raf) cancelAnimationFrame(raf);
-      };
-    }
-
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [gameState]);
+    const latestLog = gameState.logs[0];
+    if (latestLog?.id === previousLogIdRef.current) return;
+    const hadLog = previousLogIdRef.current !== undefined;
+    previousLogIdRef.current = latestLog?.id;
+    if (!hadLog || boardAnimation?.rolled) return;
+    if (gameState.status === 'finished') soundFX.playWin();
+    else if (latestLog?.text.includes('won the auction')) soundFX.playAuctionWon();
+    else if (latestLog?.text.includes('built')) soundFX.playBuild();
+    else if (/prison/i.test(latestLog?.text ?? '')) soundFX.playPrison();
+    else if (latestLog?.text.includes('bid')) soundFX.playBid();
+    else if (latestLog?.tone === 'good') soundFX.playCashIn();
+    else if (latestLog?.tone === 'bad') soundFX.playCashOut();
+  }, [gameState, boardAnimation]);
 
   const toggleSound = () => {
     const next = !muted;
@@ -248,19 +198,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
     }
   };
 
-  const handleDispatch = (action: GameAction) => {
-    if (action.type === 'ROLL_DICE') {
-      justRolledLocallyRef.current = true;
-      if (rollingTimerRef.current) clearTimeout(rollingTimerRef.current);
-      setRolling(true);
-      soundFX.playDice();
-      rollingTimerRef.current = setTimeout(() => {
-        setRolling(false);
-        rollingTimerRef.current = null;
-      }, 450);
-    }
-    dispatch(action);
-  };
+  const handleDispatch = dispatch;
 
   if (needNamePrompt) {
     return (
@@ -353,6 +291,19 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
 
   const me = gameState.players.find((p) => p.id === identity.id);
   const isLobby = gameState.status === 'lobby';
+  const currentPlayer = gameState.players[gameState.currentTurnIndex];
+  const portfolioPlayer = isHostMode && currentPlayer?.isLocal ? currentPlayer : me;
+  const controlledPlayerIds = gameState.players
+    .filter((p) => p.id === identity.id || (isHostMode && p.isLocal))
+    .map((p) => p.id);
+  const incomingTrades = gameState.status === 'playing'
+    ? getTrades(gameState).filter((trade) => trade.status === 'pending' && controlledPlayerIds.includes(trade.toPlayerId)).length
+    : 0;
+  const movement = boardAnimation?.movement;
+  const visualPositions = movement
+    ? { [movement.playerId]: movement.path[movementStep - 1] ?? movement.from }
+    : {};
+  const hoppingPlayerId = movement && movementStep > 0 ? movement.playerId : null;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -648,30 +599,46 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
           </div>
 
           {/* Left Panel: Portfolio & Actions Box (moved out of board center!) */}
-          {gameState.status === 'playing' && me && !me.bankrupt && (
+          {!isLobby && (
             <div className="rounded-2xl border border-sky-400/20 bg-[#0b1836]/90 p-3.5 shadow-xl space-y-2.5">
               <h3 className="text-xs font-bold text-sky-300 uppercase tracking-wider">
                 {EN.actionsPanelTitle}
               </h3>
               <div className="grid grid-cols-1 gap-2">
+                {gameState.status === 'playing' && portfolioPlayer && !portfolioPlayer.bankrupt && (
+                  <>
+                    <button
+                      onClick={() => setPropertiesPlayerId(portfolioPlayer.id)}
+                      className="w-full flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-[#10224a] hover:bg-[#173066] py-2.5 text-xs font-bold text-white transition cursor-pointer"
+                    >
+                      <Building2 className="w-4 h-4 text-sky-400" />
+                      <span>{portfolioPlayer.isLocal ? `${portfolioPlayer.name}'s Properties` : EN.managePropsBtn}</span>
+                    </button>
+                    <button
+                      onClick={() => setTradeView('compose')}
+                      className="w-full flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-[#10224a] hover:bg-[#173066] py-2.5 text-xs font-bold text-white transition cursor-pointer"
+                    >
+                      <ArrowLeftRight className="w-4 h-4 text-cyan-400" />
+                      <span>{EN.tradeBtn}</span>
+                    </button>
+                  </>
+                )}
                 <button
-                  onClick={() => setShowProps(true)}
+                  onClick={() => setTradeView('list')}
                   className="w-full flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-[#10224a] hover:bg-[#173066] py-2.5 text-xs font-bold text-white transition cursor-pointer"
                 >
-                  <Building2 className="w-4 h-4 text-sky-400" />
-                  <span>{EN.managePropsBtn}</span>
+                  <ClipboardList className="w-4 h-4 text-cyan-400" />
+                  <span>{EN.tradeList}</span>
+                  {incomingTrades > 0 && (
+                    <span className="rounded-full bg-cyan-300 px-1.5 py-0.5 text-[10px] leading-none text-[#071128]">
+                      {incomingTrades}<span className="sr-only"> pending for you</span>
+                    </span>
+                  )}
                 </button>
-                <button
-                  onClick={() => setShowTrade(true)}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-[#10224a] hover:bg-[#173066] py-2.5 text-xs font-bold text-white transition cursor-pointer"
-                >
-                  <ArrowLeftRight className="w-4 h-4 text-cyan-400" />
-                  <span>{EN.tradeBtn}</span>
-                </button>
-                {me.cash < 0 && (
+                {gameState.status === 'playing' && portfolioPlayer && portfolioPlayer.cash < 0 && (
                   <button
                     onClick={() =>
-                      handleDispatch({ type: 'DECLARE_BANKRUPTCY', playerId: identity.id })
+                      handleDispatch({ type: 'DECLARE_BANKRUPTCY', playerId: portfolioPlayer.id })
                     }
                     className="w-full flex items-center justify-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/20 hover:bg-rose-500/30 py-2 text-xs font-bold text-rose-200 transition cursor-pointer"
                   >
@@ -737,7 +704,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
             state={gameState}
             myPlayerId={identity.id}
             isHostMode={isHostMode}
-            rolling={rolling}
+            animating={boardAnimation !== null}
             visualPositions={visualPositions}
             hoppingPlayerId={hoppingPlayerId}
             hoveredPlayerId={hoveredPlayerId}
@@ -778,23 +745,27 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
         />
       )}
 
-      {!hoppingPlayerId && (
+      {!boardAnimation && (
         <AuctionModal state={gameState} myPlayerId={identity.id} onDispatch={handleDispatch} />
       )}
 
-      <TradeModal
-        open={showTrade}
-        state={gameState}
-        myPlayerId={identity.id}
-        onClose={() => setShowTrade(false)}
-        onDispatch={handleDispatch}
-      />
+      {tradeView && !isLobby && (
+        <TradeModal
+          view={tradeView}
+          state={gameState}
+          composerId={portfolioPlayer?.id ?? identity.id}
+          controlledPlayerIds={controlledPlayerIds}
+          onViewChange={setTradeView}
+          onClose={() => setTradeView(null)}
+          onDispatch={handleDispatch}
+        />
+      )}
 
       <PropertiesModal
-        open={showProps}
+        open={propertiesPlayerId !== null}
         state={gameState}
-        myPlayerId={identity.id}
-        onClose={() => setShowProps(false)}
+        myPlayerId={propertiesPlayerId ?? identity.id}
+        onClose={() => setPropertiesPlayerId(null)}
         onDispatch={handleDispatch}
       />
     </div>

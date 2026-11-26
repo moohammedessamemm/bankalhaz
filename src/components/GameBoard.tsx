@@ -10,6 +10,7 @@ import {
   Gavel,
   HelpCircle,
   Home,
+  Lock,
   Palmtree,
   Plane,
   Play,
@@ -24,13 +25,14 @@ import { PlayerAvatar } from '@/components/PlayerAvatar';
 import { getAvatarColor } from '@/data/avatars';
 import { EN } from '@/data/i18n';
 import { getMap } from '@/data/maps';
+import { getTurnClockKey } from '@/lib/engine';
 import { GameAction, GameState, TileData } from '@/types/game';
 
 interface GameBoardProps {
   state: GameState;
   myPlayerId: string;
   isHostMode: boolean;
-  rolling: boolean;
+  animating: boolean;
   visualPositions: Record<string, number>;
   hoppingPlayerId: string | null;
   hoveredPlayerId: string | null;
@@ -60,7 +62,7 @@ export function GameBoard({
   state,
   myPlayerId,
   isHostMode,
-  rolling,
+  animating,
   visualPositions,
   hoppingPlayerId,
   hoveredPlayerId,
@@ -83,16 +85,14 @@ export function GameBoard({
       ? currentPlayer.id
       : null;
 
-  const currentTile = currentPlayer ? map.tiles[currentPlayer.position] : null;
+  const currentTile = currentPlayer ? map.tiles[visualPositions[currentPlayer.id] ?? currentPlayer.position] : null;
+  const inDebt = Boolean(currentPlayer && currentPlayer.cash < 0);
   const winner = state.winnerId ? state.players.find((p) => p.id === state.winnerId) : null;
 
   const [turnSecsLeft, setTurnSecsLeft] = useState(30);
   const [turnPct, setTurnPct] = useState(100);
 
-  const turnKey =
-    state.status === 'playing' && state.phase !== 'auction'
-      ? `${state.currentTurnIndex}-${state.phase}-${state.rollSeq}-${state.version}`
-      : '';
+  const turnKey = animating ? '' : getTurnClockKey(state);
 
   useEffect(() => {
     if (!turnKey) return;
@@ -455,7 +455,7 @@ export function GameBoard({
           </div>
 
           <div className="relative z-10 flex flex-col items-center justify-center gap-3.5 my-auto w-full max-w-md">
-            <Dice3D dice={state.dice} rolling={rolling} rollSeq={state.rollSeq} size="lg" />
+            <Dice3D dice={state.dice} rollSeq={state.rollSeq} size="lg" />
 
             {state.status === 'lobby' && (
               <div className="space-y-3 w-full">
@@ -498,7 +498,7 @@ export function GameBoard({
                       <span>
                         {EN.turnOf} {currentPlayer.name}
                       </span>
-                      {state.turnEndsAt && state.phase !== 'auction' && (
+                      {turnKey && (
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                             turnSecsLeft <= 7
@@ -516,7 +516,7 @@ export function GameBoard({
                   </div>
                 </div>
 
-                {state.turnEndsAt && state.phase !== 'auction' && (
+                {turnKey && (
                   <div className="mx-auto h-1 w-44 overflow-hidden rounded-full bg-[#0a1938]">
                     <div
                       style={{ width: `${turnPct}%` }}
@@ -531,8 +531,20 @@ export function GameBoard({
                   </div>
                 )}
 
-                {activeControlId && !hoppingPlayerId && (
-                  <div className="flex flex-wrap items-center justify-center gap-2">
+                {animating ? (
+                  <div role="status" className="flex min-h-10 items-center justify-center text-xs font-semibold text-sky-300">
+                    {EN.resolvingRoll}
+                  </div>
+                ) : inDebt ? (
+                  <div role="status" className="mx-auto grid max-w-xs gap-1 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                    <div className="flex items-center justify-center gap-1.5 font-bold">
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>${Math.abs(currentPlayer.cash).toLocaleString('en-US')} {EN.debtRemaining}</span>
+                    </div>
+                    <p className="text-[11px]">{activeControlId ? EN.settleDebt : EN.waitingForDebt}</p>
+                  </div>
+                ) : activeControlId && (
+                  <div className="flex min-h-10 flex-wrap items-center justify-center gap-2">
                     {state.phase === 'waiting_roll' && (
                       <>
                         {currentPlayer.inPrison && currentPlayer.getOutOfPrisonCards > 0 && (
@@ -556,7 +568,6 @@ export function GameBoard({
                           </button>
                         )}
                         <button
-                          disabled={rolling}
                           onClick={() =>
                             onDispatch({ type: 'ROLL_DICE', playerId: activeControlId })
                           }
@@ -570,10 +581,11 @@ export function GameBoard({
                     {state.phase === 'awaiting_buy' && currentTile && (
                       <>
                         <button
+                          disabled={currentPlayer.cash < (currentTile.price ?? 0)}
                           onClick={() =>
                             onDispatch({ type: 'BUY_PROPERTY', playerId: activeControlId })
                           }
-                          className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 transition cursor-pointer"
+                          className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {EN.buyFor} ${currentTile.price}
                         </button>
@@ -595,7 +607,6 @@ export function GameBoard({
                       <>
                         {state.canRollAgain && (
                           <button
-                            disabled={rolling}
                             onClick={() =>
                               onDispatch({ type: 'ROLL_DICE', playerId: activeControlId })
                             }
@@ -617,7 +628,7 @@ export function GameBoard({
                   </div>
                 )}
 
-                {state.lastCard && (
+                {state.lastCard && !animating && (
                   <div className="mx-auto max-w-sm rounded-xl border border-sky-400/35 bg-[#0d1f48]/95 px-3.5 py-2.5 text-xs shadow-lg">
                     <div className="flex items-center justify-between gap-2 mb-0.5">
                       <span className="inline-flex items-center gap-1 font-extrabold text-sky-300">
