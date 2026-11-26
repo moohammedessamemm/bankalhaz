@@ -68,6 +68,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
   const prevPositionsRef = useRef<Record<string, number>>({});
   const hopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoppingRef = useRef<string | null>(null);
+  const justRolledLocallyRef = useRef<boolean>(false);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -111,12 +112,16 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
     const didRoll = gameState.rollSeq !== prevRollSeqRef.current;
     prevRollSeqRef.current = gameState.rollSeq;
 
+    const alreadyRolledLocally = didRoll && justRolledLocallyRef.current;
     if (didRoll) {
-      soundFX.playDice();
-      raf = requestAnimationFrame(() => {
-        setRolling(true);
-        stopTimer = setTimeout(() => setRolling(false), 500);
-      });
+      justRolledLocallyRef.current = false;
+      if (!alreadyRolledLocally) {
+        soundFX.playDice();
+        raf = requestAnimationFrame(() => {
+          setRolling(true);
+          stopTimer = setTimeout(() => setRolling(false), 450);
+        });
+      }
     } else if (prevVersionRef.current !== 0 && gameState.version !== prevVersionRef.current) {
       const latestLog = gameState.logs[0];
       if (latestLog?.text.includes('won the auction')) {
@@ -193,7 +198,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
         advance();
       };
 
-      hopTimerRef.current = setTimeout(startHop, didRoll ? 160 : 40);
+      hopTimerRef.current = setTimeout(startHop, didRoll && !alreadyRolledLocally ? 120 : 20);
     } else {
       const rafSync = requestAnimationFrame(() => {
         setVisualPositions((prev) => {
@@ -236,9 +241,10 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
 
   const handleDispatch = (action: GameAction) => {
     if (action.type === 'ROLL_DICE') {
+      justRolledLocallyRef.current = true;
       setRolling(true);
       soundFX.playDice();
-      setTimeout(() => setRolling(false), 550);
+      setTimeout(() => setRolling(false), 450);
     }
     dispatch(action);
   };

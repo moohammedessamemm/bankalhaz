@@ -44,7 +44,7 @@ function addLog(
   };
   return {
     ...state,
-    logs: [entry, ...state.logs].slice(0, 60),
+    logs: [entry, ...state.logs].slice(0, 25),
   };
 }
 

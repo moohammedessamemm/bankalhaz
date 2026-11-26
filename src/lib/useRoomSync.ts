@@ -69,13 +69,13 @@ export function useRoomSync({
     [roomCode]
   );
 
-  const broadcastState = useCallback((next: GameState) => {
+  const broadcastState = useCallback((next: GameState, retain = false) => {
     const client = clientRef.current;
     if (client && client.connected) {
       const payload: WireFromHost = { type: 'STATE_SYNC', state: next };
       client.publish(topicsRef.current.state, JSON.stringify(payload), {
         qos: 0,
-        retain: true,
+        retain,
       });
     }
   }, []);
@@ -92,11 +92,12 @@ export function useRoomSync({
   }, []);
 
   const commitHostState = useCallback(
-    (next: GameState) => {
+    (next: GameState, retain = false) => {
       stateRef.current = next;
       setGameState(next);
-      persistState(next);
-      broadcastState(next);
+      broadcastState(next, retain);
+      // Persist asynchronously so storage write never delays network broadcast
+      setTimeout(() => persistState(next), 0);
     },
     [broadcastState, persistState]
   );
@@ -108,9 +109,18 @@ export function useRoomSync({
         if (!cur) return;
         const next = reduceGameState(cur, action);
         if (next !== cur) {
-          commitHostState(next);
+          commitHostState(next, next.status === 'lobby');
         }
       } else {
+        // Optimistic instant UI update for deterministic actions (everything except random rolls/start)
+        const cur = stateRef.current;
+        if (cur && action.type !== 'ROLL_DICE' && action.type !== 'START_GAME') {
+          const optimistic = reduceGameState(cur, action);
+          if (optimistic !== cur) {
+            stateRef.current = optimistic;
+            setGameState(optimistic);
+          }
+        }
         const client = clientRef.current;
         if (client && client.connected) {
           const payload: WireToHost = { type: 'ACTION', action };
@@ -237,9 +247,9 @@ export function useRoomSync({
           if (actingAsHost) {
             setConnStatus('connected');
             setErrorMsg(null);
-            client.subscribe(topics.toHost, { qos: 1 }, () => {
+            client.subscribe(topics.toHost, { qos: 0 }, () => {
               if (stateRef.current) {
-                broadcastState(stateRef.current);
+                broadcastState(stateRef.current, true);
               }
             });
           } else {
@@ -297,7 +307,7 @@ export function useRoomSync({
                     ),
                     version: cur.version + 1,
                   };
-                  commitHostState(updated);
+                  commitHostState(updated, true);
                   return;
                 }
 
@@ -341,11 +351,11 @@ export function useRoomSync({
                   ].slice(0, 60),
                   version: cur.version + 1,
                 };
-                commitHostState(updated);
+                commitHostState(updated, true);
               } else if (msg.type === 'ACTION') {
                 const next = reduceGameState(cur, msg.action);
                 if (next !== cur) {
-                  commitHostState(next);
+                  commitHostState(next, next.status === 'lobby');
                 }
               }
             }
