@@ -20,12 +20,18 @@ export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProp
   const auction = state.auction;
   const [progressPct, setProgressPct] = useState(100);
 
+  const auctionKey = auction?.active
+    ? `${auction.tileIndex}-${auction.currentBid}-${auction.highestBidderId ?? 'none'}`
+    : '';
+
   useEffect(() => {
-    if (!auction?.active) return;
+    if (!auctionKey) return;
+    // Use local device clock so system clock differences between players never break the 7s bar
+    const localDeadline = Date.now() + AUCTION_DURATION_MS;
     let rafId = 0;
 
     const tick = () => {
-      const remaining = Math.max(0, auction.endsAt - Date.now());
+      const remaining = Math.max(0, localDeadline - Date.now());
       const pct = Math.min(100, (remaining / AUCTION_DURATION_MS) * 100);
       setProgressPct(pct);
       if (remaining > 0) {
@@ -35,7 +41,7 @@ export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProp
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [auction?.endsAt, auction?.active]);
+  }, [auctionKey]);
 
   if (!auction || !auction.active || state.phase !== 'auction') return null;
 
@@ -82,7 +88,6 @@ export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProp
             </span>
           </div>
 
-          {/* Property summary */}
           <div className="flex items-center justify-between rounded-xl border border-sky-400/20 bg-[#10244e] p-3.5">
             <div className="flex items-center gap-3">
               {tile.flagCode && <FlagIcon code={tile.flagCode} className="w-9 h-9" />}
@@ -99,7 +104,6 @@ export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProp
             </div>
           </div>
 
-          {/* Leading bidder */}
           {highestBidder ? (
             <div className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500/15 border border-emerald-400/30 py-2 px-3">
               <PlayerAvatar colorId={highestBidder.colorId} size="xs" active />
@@ -111,7 +115,6 @@ export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProp
             <div className="text-center text-xs text-slate-400">{EN.noBidsYet}</div>
           )}
 
-          {/* All Players Status + Live Bid History */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-xl border border-sky-400/15 bg-[#08132c] p-2.5 space-y-1.5">
               <div className="text-[11px] font-bold text-sky-300 uppercase tracking-wider">
@@ -151,7 +154,9 @@ export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProp
               </div>
               <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
                 {history.length === 0 ? (
-                  <div className="text-[11px] text-slate-500 py-3 text-center">No bids placed yet</div>
+                  <div className="text-[11px] text-slate-500 py-3 text-center">
+                    No bids placed yet
+                  </div>
                 ) : (
                   history.map((entry, idx) => (
                     <div
@@ -172,7 +177,6 @@ export function AuctionModal({ state, myPlayerId, onDispatch }: AuctionModalProp
             </div>
           </div>
 
-          {/* 4 Bid Buttons (+2, +10, +50, +100) + Withdraw */}
           {me && !me.bankrupt && (
             <div className="space-y-2.5">
               <div className="grid grid-cols-4 gap-2">

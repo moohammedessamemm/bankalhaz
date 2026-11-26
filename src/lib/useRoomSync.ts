@@ -430,14 +430,26 @@ export function useRoomSync({
                   if (timeoutTimer) clearTimeout(timeoutTimer);
                   setConnStatus('connected');
                   setErrorMsg(null);
+                  const now = Date.now();
+                  msg.state.players.forEach((p) => {
+                    if (p.connected && !lastSeenRef.current.has(p.id)) {
+                      lastSeenRef.current.set(p.id, now);
+                    }
+                  });
                 }
-                if (!cur || msg.state.version >= cur.version) {
+                if (!cur || msg.state.version > cur.version) {
                   stateRef.current = msg.state;
                   setGameState(msg.state);
                 }
               } else if (!cur && msg.state.status === 'lobby') {
                 // Pre-load lobby state silently so incoming JOIN_PLAYER actions apply immediately
                 stateRef.current = msg.state;
+                const now = Date.now();
+                msg.state.players.forEach((p) => {
+                  if (p.connected && !lastSeenRef.current.has(p.id)) {
+                    lastSeenRef.current.set(p.id, now);
+                  }
+                });
               }
             }
             return;
@@ -501,7 +513,7 @@ export function useRoomSync({
         (p) =>
           !p.isBot &&
           !p.isLocal &&
-          (p.id === playerId || now - (lastSeenRef.current.get(p.id) ?? 0) <= 6000)
+          (p.id === playerId || now - (lastSeenRef.current.get(p.id) ?? 0) <= 12000)
       );
 
       // Prefer the current host if online; otherwise elect the first online human player
@@ -521,12 +533,15 @@ export function useRoomSync({
           });
         }
       }
-    }, 1500);
+    }, 2000);
 
     return () => clearInterval(electTimer);
   }, [gameState, playerId, broadcastAction]);
 
-  // Coordinator handles 30s turn timeout, 7s auction finish, and AI bots
+  // Coordinator handles 30s turn timeout, 7s auction finish, and AI bots using its OWN local clock (immune to clock skew!)
+  const auctionClockRef = useRef<{ key: string; deadline: number } | null>(null);
+  const turnClockRef = useRef<{ key: string; deadline: number } | null>(null);
+
   useEffect(() => {
     if (!isCoordinator || gameStatus !== 'playing') return;
 
@@ -537,14 +552,30 @@ export function useRoomSync({
 
       const now = Date.now();
 
-      if (cur.phase === 'auction' && cur.auction?.active && now >= cur.auction.endsAt) {
-        broadcastAction({ type: 'FINALIZE_AUCTION', expectedVersion: cur.version });
-        return;
-      }
-
-      if (cur.phase !== 'auction' && cur.turnEndsAt && now >= cur.turnEndsAt) {
-        broadcastAction({ type: 'TURN_TIMEOUT', expectedVersion: cur.version });
-        return;
+      if (cur.phase === 'auction' && cur.auction?.active) {
+        turnClockRef.current = null;
+        const aKey = `${cur.auction.tileIndex}-${cur.auction.currentBid}-${cur.auction.highestBidderId ?? 'none'}`;
+        if (!auctionClockRef.current || auctionClockRef.current.key !== aKey) {
+          auctionClockRef.current = { key: aKey, deadline: now + 7000 };
+        }
+        if (now >= auctionClockRef.current.deadline) {
+          auctionClockRef.current = null;
+          broadcastAction({ type: 'FINALIZE_AUCTION', expectedVersion: cur.version });
+          return;
+        }
+      } else {
+        auctionClockRef.current = null;
+        if (cur.turnEndsAt) {
+          const tKey = `${cur.currentTurnIndex}-${cur.phase}-${cur.rollSeq}-${cur.version}`;
+          if (!turnClockRef.current || turnClockRef.current.key !== tKey) {
+            turnClockRef.current = { key: tKey, deadline: now + 30000 };
+          }
+          if (now >= turnClockRef.current.deadline) {
+            turnClockRef.current = null;
+            broadcastAction({ type: 'TURN_TIMEOUT', expectedVersion: cur.version });
+            return;
+          }
+        }
       }
 
       if (now - lastBotTick >= 550) {

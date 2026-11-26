@@ -89,11 +89,18 @@ export function GameBoard({
   const [turnSecsLeft, setTurnSecsLeft] = useState(30);
   const [turnPct, setTurnPct] = useState(100);
 
+  const turnKey =
+    state.status === 'playing' && state.phase !== 'auction'
+      ? `${state.currentTurnIndex}-${state.phase}-${state.rollSeq}-${state.version}`
+      : '';
+
   useEffect(() => {
-    if (state.status !== 'playing' || !state.turnEndsAt || state.phase === 'auction') return;
+    if (!turnKey) return;
+    // Use local device clock so cross-device clock skew never breaks the 30s visual bar
+    const localDeadline = Date.now() + 30000;
     let rafId = 0;
     const tick = () => {
-      const rem = Math.max(0, (state.turnEndsAt ?? 0) - Date.now());
+      const rem = Math.max(0, localDeadline - Date.now());
       setTurnSecsLeft(Math.ceil(rem / 1000));
       setTurnPct(Math.min(100, (rem / 30000) * 100));
       if (rem > 0) {
@@ -102,7 +109,7 @@ export function GameBoard({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [state.status, state.turnEndsAt, state.phase]);
+  }, [turnKey]);
 
   return (
     <div className="relative w-full h-[640px] sm:h-[740px] lg:h-[calc(100vh-70px)] rounded-2xl border border-sky-400/25 bg-[#071128] p-1.5 shadow-[0_24px_80px_rgba(2,10,35,0.9)] select-none">
