@@ -1,7 +1,12 @@
 import { Suspense } from 'react';
+import type { Metadata } from 'next';
 import { RoomClient } from '@/components/RoomClient';
 
 export const instant = false;
+export const metadata: Metadata = {
+  title: 'Bank Al-Haz | Game Room',
+  description: 'Play Bank Al-Haz with friends via an invite link.',
+};
 
 export default async function RoomPage({
   params,

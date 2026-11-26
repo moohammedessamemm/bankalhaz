@@ -120,11 +120,15 @@ export function canBuildOnTile(
     return { ok: false };
   }
   if (!ownsFullCountry(state, playerId, tile.countryId)) {
-    return { ok: false, reason: 'Own all cities in this country first' };
+    return {
+      ok: false,
+      reason: map.id === 'egypt' ? 'Own both properties in this governorate first' : 'Own all cities in this country first',
+    };
   }
+  const area = map.id === 'egypt' ? 'governorate' : 'country';
   const countryTiles = getCountryTiles(map, tile.countryId);
   if (countryTiles.some((t) => state.properties[t.index]?.mortgaged)) {
-    return { ok: false, reason: 'Unmortgage all cities in this country first' };
+    return { ok: false, reason: `Unmortgage all cities in this ${area} first` };
   }
   if (ownership.houses >= 5) {
     return { ok: false, reason: 'Max level reached (Hotel)' };
@@ -136,7 +140,7 @@ export function canBuildOnTile(
   if (state.settings.evenBuild) {
     const minHouses = Math.min(...countryTiles.map((t) => state.properties[t.index]?.houses ?? 0));
     if (ownership.houses > minHouses) {
-      return { ok: false, reason: 'Even build rule: upgrade other cities in this country first' };
+      return { ok: false, reason: `Even build rule: upgrade other cities in this ${area} first` };
     }
   }
   return { ok: true };
@@ -299,6 +303,9 @@ export function getTurnClockKey(state: GameState): string {
   return `${current.id}-${state.phase}-${state.rollSeq}-${state.turnEndsAt}`;
 }
 
+export const AIRPORT_RENTS = [25, 50, 100, 200] as const;
+export const UTILITY_RENT_MULTIPLIERS = [4, 10] as const;
+
 export function calculateRent(
   state: GameState,
   tileIndex: number,
@@ -320,8 +327,7 @@ export function calculateRent(
         state.properties[t.index]?.ownerId === owner.id &&
         !state.properties[t.index]?.mortgaged
     ).length;
-    const airportRents = [0, 25, 50, 100, 200];
-    return airportRents[Math.min(4, Math.max(1, ownedAirports))];
+    return AIRPORT_RENTS[Math.min(AIRPORT_RENTS.length, Math.max(1, ownedAirports)) - 1];
   }
 
   if (tile.type === 'utility') {
@@ -331,7 +337,7 @@ export function calculateRent(
         state.properties[t.index]?.ownerId === owner.id &&
         !state.properties[t.index]?.mortgaged
     ).length;
-    const multiplier = ownedUtilities >= 2 ? 10 : 4;
+    const multiplier = UTILITY_RENT_MULTIPLIERS[ownedUtilities >= 2 ? 1 : 0];
     return multiplier * Math.max(2, diceSum);
   }
 

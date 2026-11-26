@@ -1,0 +1,17 @@
+.felt {
+  background:
+    radial-gradient(ellipse at center, #64374d9c, transparent 75%),
+    repeating-linear-gradient(39deg, #fef3df07 0 1px, transparent 1px 7px),
+    #352034;
+}
+
+.cardBack {
+  background:
+    repeating-linear-gradient(45deg, #fdc2a926 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(-45deg, #fdc2a926 0 1px, transparent 1px 8px),
+    #522f53;
+}
+
+.drawPile {
+  box-shadow: 0 3px #b891a2, 0 6px #372137, 0 8px #ad7d8e, 0 13px 22px #1b0c1bba;
+}

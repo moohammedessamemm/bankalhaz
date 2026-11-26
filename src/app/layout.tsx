@@ -2,9 +2,8 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Bank Al-Haz | bankalhaz — Play Online with Friends',
-  description:
-    'Online Monopoly / Bank Al-Haz board game — play with friends via invite link with Palestine, Egypt, Saudi Arabia, UAE & World maps, auctions, trading, and city building.',
+  title: 'الطاولة | مكتبة ألعاب',
+  description: 'العب بنك الحظ أونلاين مع أصحابك، أو جرّب وشّ وضهر، لعبة كروت وذاكرة.',
 };
 
 export default function RootLayout({

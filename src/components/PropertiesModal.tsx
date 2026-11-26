@@ -62,6 +62,7 @@ export function PropertiesModal({
             {myTiles.map((tile) => {
               const ownership = state.properties[tile.index];
               const fullSet = ownsFullCountry(state, myPlayerId, tile.countryId);
+              const isGovernorate = map.id === 'egypt' && tile.type === 'property';
               const buildCheck = canBuildOnTile(state, myPlayerId, tile.index);
               const canSell = canSellHouseOnTile(state, myPlayerId, tile.index);
               const sellPropCheck = canSellPropertyTile(state, myPlayerId, tile.index);
@@ -80,7 +81,7 @@ export function PropertiesModal({
                         <span className="text-sm font-bold text-white">{tile.name}</span>
                         {fullSet && (
                           <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                            Full Set
+                            {isGovernorate ? 'مجموعة مكتملة' : 'Full Set'}
                           </span>
                         )}
                         {ownership.mortgaged && (
@@ -92,6 +93,7 @@ export function PropertiesModal({
                       <div className="text-[11px] text-slate-400">
                         {tile.type === 'property' && (
                           <span>
+                            {isGovernorate && <>{tile.countryName} · </>}
                             {ownership.houses === 5
                               ? 'Hotel'
                               : ownership.houses > 0

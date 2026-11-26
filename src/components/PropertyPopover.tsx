@@ -1,17 +1,21 @@
 'use client';
 
-import { Building2, Dices, DollarSign, Droplets, Home, Lock, Plane, Unlock, X, Zap } from 'lucide-react';
+import { Building2, Crown, Dices, DollarSign, Droplets, Home, Lock, Plane, Unlock, X, Zap } from 'lucide-react';
 import { FlagIcon } from '@/components/FlagIcon';
 import { getAvatarColor } from '@/data/avatars';
 import { EN } from '@/data/i18n';
+import { getMap } from '@/data/maps';
 import {
+  AIRPORT_RENTS,
   canBuildOnTile,
   canMortgageTile,
   canSellHouseOnTile,
   canSellPropertyTile,
   canUnmortgageTile,
+  getCountryTiles,
   getUnmortgageCost,
   ownsFullCountry,
+  UTILITY_RENT_MULTIPLIERS,
 } from '@/lib/engine';
 import { GameAction, GameState, TileData } from '@/types/game';
 
@@ -39,6 +43,11 @@ export function PropertyPopover({
   const sellPropCheck = isOwner ? canSellPropertyTile(state, myPlayerId, tile.index) : { ok: false };
   const canMort = isOwner ? canMortgageTile(state, myPlayerId, tile.index) : false;
   const canUnmort = isOwner ? canUnmortgageTile(state, myPlayerId, tile.index) : false;
+  const egyptPair = state.settings.mapId === 'egypt' && tile.type === 'property'
+    ? getCountryTiles(getMap('egypt'), tile.countryId)
+    : [];
+  const ownedInPair = egyptPair.filter((property) => state.properties[property.index]?.ownerId === myPlayerId).length;
+  const completedPair = egyptPair.length > 0 && ownedInPair === egyptPair.length;
 
   return (
     <div
@@ -46,7 +55,9 @@ export function PropertyPopover({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-xs overflow-hidden rounded-2xl border border-sky-400/25 bg-[#0c1a3a] shadow-[0_24px_60px_rgba(2,8,28,0.85)]"
+        className={`relative w-full max-w-xs rounded-2xl border border-sky-400/25 bg-[#0c1a3a] shadow-[0_24px_60px_rgba(2,8,28,0.85)] ${
+          egyptPair.length ? 'max-h-[calc(100dvh-2rem)] overflow-y-auto overflow-x-hidden' : 'overflow-hidden'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Blurred Flag Background */}
@@ -88,7 +99,7 @@ export function PropertyPopover({
             )}
 
             <h3 className="text-xl font-extrabold text-white tracking-tight">{tile.name}</h3>
-            {tile.countryName && (
+            {tile.countryName && !egyptPair.length && (
               <span className="mt-0.5 text-xs font-medium text-sky-300/80">{tile.countryName}</span>
             )}
             {owner && (
@@ -104,6 +115,34 @@ export function PropertyPopover({
               </div>
             )}
           </div>
+
+          {egyptPair.length > 0 && (
+            <section lang="ar-EG" dir="rtl" aria-label="مجموعة المحافظة" className="mb-3 rounded-xl border border-sky-400/20 bg-[#08152d]/85 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-bold text-sky-100">
+                  <span aria-hidden="true" className="size-2 rounded-full" style={{ backgroundColor: tile.color }} />
+                  مجموعة {tile.countryName}
+                </h4>
+                <span className={`flex items-center gap-1 text-xs font-semibold ${completedPair ? 'text-emerald-300' : 'text-slate-300'}`}>
+                  {completedPair && <Crown className="size-3.5" aria-hidden="true" />}
+                  {completedPair ? 'مكتملة' : `${ownedInPair} من ${egyptPair.length} معاك`}
+                </span>
+              </div>
+              <ul className="mt-1.5 divide-y divide-white/10">
+                {egyptPair.map((property) => {
+                  const player = state.players.find((p) => p.id === state.properties[property.index]?.ownerId);
+                  return (
+                    <li key={property.index} className="flex items-center justify-between gap-2 py-1 text-xs">
+                      <span className={property.index === tile.index ? 'font-bold text-white' : 'text-slate-200'}>{property.name}</span>
+                      <bdi className="max-w-28 truncate text-slate-300" title={player?.name}>
+                        {player?.id === myPlayerId ? 'ملكك' : player?.name ?? 'متاح للشراء'}
+                      </bdi>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
 
           {/* City Property Table */}
           {tile.type === 'property' && tile.rents && (
@@ -167,17 +206,17 @@ export function PropertyPopover({
                 <span className="underline">get</span>
               </div>
               {[
-                { label: 'one airport is owned', val: 25 },
-                { label: '2 airports are owned', val: 50 },
-                { label: '3 airports are owned', val: 100 },
-                { label: '4 airports are owned', val: 200 },
-              ].map((r) => (
+                'one airport is owned',
+                '2 airports are owned',
+                '3 airports are owned',
+                '4 airports are owned',
+              ].map((label, index) => (
                 <div
-                  key={r.label}
+                  key={label}
                   className="flex items-center justify-between rounded-lg px-2 py-1 text-slate-100"
                 >
-                  <span>{r.label}</span>
-                  <span className="font-bold text-sky-200">${r.val}</span>
+                  <span>{label}</span>
+                  <span className="font-bold text-sky-200">${AIRPORT_RENTS[index]}</span>
                 </div>
               ))}
               <div className="mt-3 pt-3 text-center border-t border-sky-400/20">
@@ -194,14 +233,14 @@ export function PropertyPopover({
                 <div>
                   <div>If one company is owned,</div>
                   <div className="inline-flex items-center gap-1.5 font-bold text-white mt-0.5">
-                    <span>get $4 x</span>
+                    <span>get ${UTILITY_RENT_MULTIPLIERS[0]} x</span>
                     <Dices className="w-4 h-4 text-sky-300" />
                   </div>
                 </div>
                 <div>
                   <div>If two companies are owned,</div>
                   <div className="inline-flex items-center gap-1.5 font-bold text-white mt-0.5">
-                    <span>get $10 x</span>
+                    <span>get ${UTILITY_RENT_MULTIPLIERS[1]} x</span>
                     <Dices className="w-4 h-4 text-sky-300" />
                   </div>
                 </div>
@@ -218,7 +257,7 @@ export function PropertyPopover({
             <div className="mt-4 pt-3 border-t border-sky-400/20 space-y-2">
               {tile.type === 'property' && !fullSet && (
                 <p className="text-[11px] text-center text-sky-300/80 bg-sky-500/10 rounded-lg py-1.5 px-2">
-                  {EN.fullSetNotice}
+                  {egyptPair.length ? 'امتلك العقارين في المحافظة علشان تبني بيوت وفنادق.' : EN.fullSetNotice}
                 </p>
               )}
 

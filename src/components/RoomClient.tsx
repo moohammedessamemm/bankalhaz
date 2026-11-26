@@ -278,7 +278,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
               Retry
             </button>
             <Link
-              href="/"
+              href="/bank-al-haz"
               className="rounded-xl border border-sky-400/30 bg-[#0f2046] hover:bg-[#173066] px-4 py-2 text-xs font-bold text-slate-200"
             >
               {EN.leaveRoom}
@@ -311,7 +311,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
       <header className="sticky top-0 z-30 border-b border-sky-400/15 bg-[#060f26]/90 backdrop-blur-md px-3 sm:px-5 py-2">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2 group">
+            <Link href="/bank-al-haz" className="flex items-center gap-2 group">
               <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg shadow-sky-500/30 font-black text-white text-sm">
                 B
               </div>
@@ -376,7 +376,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
             </button>
 
             <Link
-              href="/"
+              href="/bank-al-haz"
               className="inline-flex items-center gap-1 rounded-xl border border-rose-400/20 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-bold text-rose-200 transition"
             >
               <LogOut className="w-3.5 h-3.5" />

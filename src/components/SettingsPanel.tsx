@@ -18,9 +18,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { FlagIcon } from '@/components/FlagIcon';
 import { EN } from '@/data/i18n';
-import { BOARD_MAPS } from '@/data/maps';
-import { BoardMapId, GameSettings } from '@/types/game';
+import { BOARD_MAPS, getMap } from '@/data/maps';
+import { GameSettings } from '@/types/game';
 
 interface SettingsPanelProps {
   settings: GameSettings;
@@ -59,7 +60,7 @@ function ToggleSwitch({
 export function SettingsPanel({ settings, isHost, locked, onUpdate }: SettingsPanelProps) {
   const [showMapModal, setShowMapModal] = useState(false);
   const disabled = !isHost || locked;
-  const currentMap = BOARD_MAPS[settings.mapId];
+  const currentMap = getMap(settings.mapId);
 
   return (
     <>
@@ -294,7 +295,7 @@ export function SettingsPanel({ settings, isHost, locked, onUpdate }: SettingsPa
           onClick={() => setShowMapModal(false)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-sky-400/25 bg-[#0b1836] p-5 shadow-2xl space-y-3"
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-sky-400/25 bg-[#0b1836] p-5 shadow-2xl space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -307,27 +308,33 @@ export function SettingsPanel({ settings, isHost, locked, onUpdate }: SettingsPa
               </button>
             </div>
             <div className="space-y-2.5">
-              {(Object.keys(BOARD_MAPS) as BoardMapId[]).map((id) => {
-                const m = BOARD_MAPS[id];
+              {Object.values(BOARD_MAPS).map((m) => {
+                const { id } = m;
                 const selected = settings.mapId === id;
                 return (
                   <button
                     key={id}
+                    type="button"
+                    aria-pressed={selected}
+                    lang={id === 'egypt' ? 'ar-EG' : undefined}
                     onClick={() => {
                       onUpdate({ mapId: id });
                       setShowMapModal(false);
                     }}
-                    className={`w-full text-left rounded-xl border p-3.5 transition ${
+                    className={`w-full text-start rounded-xl border p-3.5 transition ${
                       selected
                         ? 'border-sky-400 bg-sky-500/20 shadow-[0_0_16px_rgba(56,189,248,0.2)]'
                         : 'border-sky-400/15 bg-[#10224a]/60 hover:border-sky-400/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-white">{m.name}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-bold text-white">
+                        {id === 'egypt' && <FlagIcon code="EG" className="size-[18px] shrink-0" />}
+                        {m.name}
+                      </span>
                       {selected && <Check className="w-4 h-4 text-sky-400" />}
                     </div>
-                    <p className="mt-1 text-xs text-slate-300 leading-relaxed">{m.description}</p>
+                    <p dir="auto" className="mt-1 text-xs text-slate-300 leading-relaxed">{m.description}</p>
                   </button>
                 );
               })}

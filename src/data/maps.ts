@@ -270,7 +270,115 @@ const CLASSIC_PALESTINE_TILES: TileData[] = [
   city(39, 'new-york', 'New York', 'usa', 400),
 ];
 
+type EgyptPlace = readonly [index: number, id: string, name: string];
+
+const EGYPT_GOVERNORATES = [
+  {
+    id: 'matrouh',
+    name: 'مطروح',
+    color: '#60a5fa',
+    places: [[1, 'matrouh', 'مرسى مطروح'], [3, 'alamein', 'العلمين']],
+  },
+  {
+    id: 'sharqia',
+    name: 'الشرقية',
+    color: '#f472b6',
+    places: [[6, 'kafr-abu-hussein', 'كفر أبو حسين'], [7, 'zagazig', 'الزقازيق']],
+  },
+  {
+    id: 'port-said',
+    name: 'بورسعيد',
+    color: '#2dd4bf',
+    places: [[9, 'port-fouad', 'بورفؤاد'], [11, 'port-said', 'بورسعيد']],
+  },
+  {
+    id: 'qalyubia',
+    name: 'القليوبية',
+    color: '#a3e635',
+    places: [[13, 'banha', 'بنها'], [14, 'obour', 'العبور']],
+  },
+  {
+    id: 'luxor',
+    name: 'الأقصر',
+    color: '#fbbf24',
+    places: [[16, 'luxor', 'الأقصر'], [18, 'armant', 'أرمنت']],
+  },
+  {
+    id: 'aswan',
+    name: 'أسوان',
+    color: '#c084fc',
+    places: [[19, 'aswan', 'أسوان'], [21, 'abu-simbel', 'أبو سمبل']],
+  },
+  {
+    id: 'south-sinai',
+    name: 'جنوب سيناء',
+    color: '#38bdf8',
+    places: [[23, 'sharm-el-sheikh', 'شرم الشيخ'], [24, 'dahab', 'دهب']],
+  },
+  {
+    id: 'red-sea',
+    name: 'البحر الأحمر',
+    color: '#fb7185',
+    places: [[26, 'hurghada', 'الغردقة'], [28, 'safaga', 'سفاجا']],
+  },
+  {
+    id: 'giza',
+    name: 'الجيزة',
+    color: '#fb923c',
+    places: [[29, 'giza', 'الجيزة'], [31, 'sixth-october', '٦ أكتوبر']],
+  },
+  {
+    id: 'alexandria',
+    name: 'الإسكندرية',
+    color: '#34d399',
+    places: [[32, 'alexandria', 'الإسكندرية'], [34, 'borg-el-arab', 'برج العرب']],
+  },
+  {
+    id: 'cairo',
+    name: 'القاهرة',
+    color: '#eab308',
+    places: [[37, 'cairo', 'القاهرة'], [39, 'new-cairo', 'القاهرة الجديدة']],
+  },
+] satisfies { id: string; name: string; color: string; places: readonly [EgyptPlace, EgyptPlace] }[];
+
+const EGYPT_PLACES = new Map(
+  EGYPT_GOVERNORATES.flatMap((governorate) =>
+    governorate.places.map(([index, id, name]) => [index, {
+      id,
+      name,
+      countryId: `eg-${governorate.id}`,
+      countryName: governorate.name,
+      color: governorate.color,
+      flagCode: 'EG' as const,
+    }] as const)
+  )
+);
+
+const EGYPT_AIRPORTS: Record<number, { id: string; name: string }> = {
+  5: { id: 'cairo-airport', name: 'مطار القاهرة' },
+  15: { id: 'borg-el-arab-airport', name: 'مطار برج العرب' },
+  25: { id: 'hurghada-airport', name: 'مطار الغردقة' },
+  35: { id: 'sharm-el-sheikh-airport', name: 'مطار شرم الشيخ' },
+};
+
+const EGYPT_TILES: TileData[] = CLASSIC_PALESTINE_TILES.map((tile) => {
+  const place = EGYPT_PLACES.get(tile.index);
+  if (tile.type === 'property' && place) return { ...tile, ...place };
+  if (tile.type === 'airport') return { ...tile, ...EGYPT_AIRPORTS[tile.index] };
+  if (tile.type === 'utility') {
+    return { ...tile, name: tile.id === 'power-co' ? 'كهرباء مصر' : 'مياه مصر' };
+  }
+  return tile;
+});
+
 export const BOARD_MAPS: Record<BoardMapId, BoardMapDefinition> = {
+  egypt: {
+    id: 'egypt',
+    name: 'خريطة مصر',
+    description: '٤٠ خانة و٤ مطارات. كل محافظة فيها عقارين، وامتلاك الاتنين يفتح البناء.',
+    sideCount: 9,
+    tiles: EGYPT_TILES,
+  },
   bankalhaz_mega: {
     id: 'bankalhaz_mega',
     name: 'Bank Al-Haz Mega (48 tiles)',

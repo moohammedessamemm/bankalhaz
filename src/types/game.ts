@@ -1,4 +1,4 @@
-export type BoardMapId = 'bankalhaz_mega' | 'arab_world' | 'classic_palestine';
+export type BoardMapId = 'bankalhaz_mega' | 'arab_world' | 'classic_palestine' | 'egypt';
 
 export type TileType =
   | 'start'

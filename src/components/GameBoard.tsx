@@ -72,6 +72,7 @@ export function GameBoard({
   onDispatch,
 }: GameBoardProps) {
   const map = getMap(state.settings.mapId);
+  const isEgypt = map.id === 'egypt';
   const S = map.sideCount;
   const G = S + 2;
 
@@ -146,6 +147,9 @@ export function GameBoard({
             <button
               key={tile.id}
               type="button"
+              lang={isEgypt && isInspectable ? 'ar-EG' : undefined}
+              title={isEgypt && isInspectable ? [tile.name, tile.countryName].filter(Boolean).join(' · ') : undefined}
+              aria-label={isEgypt && isInspectable ? tile.name : undefined}
               onClick={() => isInspectable && onSelectTile(tile)}
               style={{
                 gridRow: row,
@@ -180,6 +184,18 @@ export function GameBoard({
                 isHoveredOwner ? 'scale-[1.03] z-20 ring-2 ring-white/90' : ''
               } ${isDimmedByHover ? 'opacity-25 brightness-50' : ''}`}
             >
+              {isEgypt && tile.type === 'property' && (
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute ${
+                    side === 'left' ? 'inset-y-0 right-0 w-0.5'
+                      : side === 'right' ? 'inset-y-0 left-0 w-0.5'
+                        : 'inset-x-0 bottom-0 h-0.5'
+                  }`}
+                  style={{ backgroundColor: tile.color }}
+                />
+              )}
+
               {/* Owner Accent Stripe */}
               {ownerColor && (
                 <div
