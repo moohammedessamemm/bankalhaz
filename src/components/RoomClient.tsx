@@ -324,12 +324,12 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
         </div>
       </header>
 
-      {/* Main Arena: 3 cols in lobby (with Settings), 2 cols while playing (full-height board!) */}
+      {/* Main Arena: 3 cols in lobby (with Settings), 2 cols while playing (full-screen board!) */}
       <main
-        className={`flex-1 max-w-[1440px] w-full mx-auto p-2 sm:p-3 grid grid-cols-1 gap-3 items-start ${
+        className={`flex-1 max-w-[1600px] w-full mx-auto p-2 grid grid-cols-1 gap-3 items-stretch ${
           isLobby
-            ? 'lg:grid-cols-[275px_minmax(0,1fr)_320px]'
-            : 'lg:grid-cols-[290px_minmax(0,1fr)]'
+            ? 'lg:grid-cols-[260px_minmax(0,1fr)_310px]'
+            : 'lg:grid-cols-[260px_minmax(0,1fr)]'
         }`}
       >
         {/* Left Sidebar: Players + Portfolio Actions + Chat */}
@@ -621,7 +621,7 @@ export function RoomClient({ roomCode, isHostIntent }: RoomClientProps) {
         </div>
 
         {/* Center/Right: Interactive Board */}
-        <div className="order-1 lg:order-2 w-full flex justify-center">
+        <div className="order-1 lg:order-2 w-full">
           <GameBoard
             state={gameState}
             myPlayerId={identity.id}

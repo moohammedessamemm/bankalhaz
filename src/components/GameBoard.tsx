@@ -80,21 +80,14 @@ export function GameBoard({
 
   const currentTile = currentPlayer ? map.tiles[currentPlayer.position] : null;
   const winner = state.winnerId ? state.players.find((p) => p.id === state.winnerId) : null;
-  const isPlayingLayout = state.status !== 'lobby';
 
   return (
-    <div
-      style={{
-        width: isPlayingLayout ? 'min(calc(100vh - 82px), 100%)' : 'min(calc(100vh - 88px), 100%)',
-        maxWidth: isPlayingLayout ? '900px' : '740px',
-      }}
-      className="relative aspect-square mx-auto rounded-2xl border border-sky-400/25 bg-[#071128] p-1.5 shadow-[0_24px_80px_rgba(2,10,35,0.9)] select-none"
-    >
+    <div className="relative w-full h-[640px] sm:h-[740px] lg:h-[calc(100vh-70px)] rounded-2xl border border-sky-400/25 bg-[#071128] p-1.5 shadow-[0_24px_80px_rgba(2,10,35,0.9)] select-none">
       <div
-        className="grid w-full h-full gap-[2px] sm:gap-[3px]"
+        className="grid w-full h-full gap-[3px]"
         style={{
-          gridTemplateColumns: `1.5fr repeat(${S}, minmax(0, 1fr)) 1.5fr`,
-          gridTemplateRows: `1.5fr repeat(${S}, minmax(0, 1fr)) 1.5fr`,
+          gridTemplateColumns: `2.1fr repeat(${S}, minmax(0, 1fr)) 2.1fr`,
+          gridTemplateRows: `1.55fr repeat(${S}, minmax(0, 1fr)) 1.55fr`,
         }}
       >
         {map.tiles.map((tile) => {
@@ -112,9 +105,9 @@ export function GameBoard({
           const isLandedHere =
             state.status === 'playing' && currentPlayer?.position === tile.index;
 
-          // Hover highlight logic when hovering a player in the sidebar
           const isHoveredOwner = Boolean(hoveredPlayerId && ownership?.ownerId === hoveredPlayerId);
           const isDimmedByHover = Boolean(hoveredPlayerId && !isHoveredOwner);
+          const isHorizontalSide = side === 'left' || side === 'right';
 
           return (
             <button
@@ -125,7 +118,7 @@ export function GameBoard({
                 gridRow: row,
                 gridColumn: col,
                 background: ownerColor
-                  ? `linear-gradient(180deg, ${ownerColor}66 0%, ${ownerColor}38 100%)`
+                  ? `linear-gradient(180deg, ${ownerColor}70 0%, ${ownerColor}3c 100%)`
                   : undefined,
                 borderColor: isHoveredOwner
                   ? '#ffffff'
@@ -133,29 +126,37 @@ export function GameBoard({
                     ? ownerColor
                     : undefined,
                 boxShadow: isHoveredOwner
-                  ? `0 0 22px ${ownerColor ?? '#38bdf8'}, inset 0 0 18px ${ownerColor ?? '#38bdf8'}88`
+                  ? `0 0 24px ${ownerColor ?? '#38bdf8'}, inset 0 0 18px ${ownerColor ?? '#38bdf8'}88`
                   : isLandedHere
-                    ? 'inset 0 0 0 2px rgba(56,189,248,0.95), 0 0 14px rgba(56,189,248,0.4)'
+                    ? 'inset 0 0 0 2px rgba(56,189,248,0.95), 0 0 14px rgba(56,189,248,0.45)'
                     : ownerColor
-                      ? `inset 0 0 14px ${ownerColor}35`
+                      ? `inset 0 0 14px ${ownerColor}38`
                       : undefined,
               }}
-              className={`relative flex flex-col items-center justify-between overflow-hidden rounded-[6px] sm:rounded-lg border transition-all duration-200 ${
+              className={`relative flex overflow-hidden rounded-lg border transition-all duration-200 ${
                 side === 'corner'
-                  ? 'bg-[#0e1f45] border-sky-400/25 p-1'
-                  : 'bg-[#0b1838] border-sky-400/15 p-0.5 sm:p-1'
+                  ? 'flex-col items-center justify-center bg-[#0e1f45] border-sky-400/25 p-1.5'
+                  : isHorizontalSide
+                    ? 'flex-row items-center justify-between bg-[#0b1838] border-sky-400/15 px-2 py-0.5'
+                    : 'flex-col items-center justify-between bg-[#0b1838] border-sky-400/15 px-1 py-1'
               } ${
                 isInspectable
                   ? 'hover:border-sky-300/80 hover:brightness-110 cursor-pointer'
                   : 'cursor-default'
               } ${ownership?.mortgaged ? 'opacity-65' : ''} ${
-                isHoveredOwner ? 'scale-[1.04] z-20 ring-2 ring-white/80' : ''
+                isHoveredOwner ? 'scale-[1.03] z-20 ring-2 ring-white/90' : ''
               } ${isDimmedByHover ? 'opacity-25 brightness-50' : ''}`}
             >
-              {/* Solid Top Owner Stripe */}
+              {/* Owner Accent Stripe */}
               {ownerColor && (
                 <div
-                  className="absolute inset-x-0 top-0 h-1.5"
+                  className={
+                    side === 'left'
+                      ? 'absolute inset-y-0 left-0 w-1.5'
+                      : side === 'right'
+                        ? 'absolute inset-y-0 right-0 w-1.5'
+                        : 'absolute inset-x-0 top-0 h-1.5'
+                  }
                   style={{ backgroundColor: ownerColor }}
                 />
               )}
@@ -163,10 +164,10 @@ export function GameBoard({
               {/* CORNER TILES */}
               {tile.type === 'start' && (
                 <div className="flex flex-col items-center justify-center h-full text-center">
-                  <span className="text-xs sm:text-sm font-black tracking-wider bg-gradient-to-r from-emerald-400 via-sky-400 to-cyan-300 bg-clip-text text-transparent">
+                  <span className="text-sm sm:text-base font-black tracking-wider bg-gradient-to-r from-emerald-400 via-sky-400 to-cyan-300 bg-clip-text text-transparent">
                     START
                   </span>
-                  <span className="text-[9px] sm:text-[11px] font-bold text-emerald-300">
+                  <span className="text-[10px] sm:text-xs font-extrabold text-emerald-300">
                     +$200
                   </span>
                 </div>
@@ -174,15 +175,15 @@ export function GameBoard({
 
               {tile.type === 'prison' && (
                 <div className="flex flex-col items-center justify-between h-full w-full py-0.5">
-                  <span className="text-[8px] sm:text-[9px] text-slate-300 font-semibold">
+                  <span className="text-[9px] sm:text-[10px] text-slate-300 font-semibold">
                     {EN.passingBy}
                   </span>
-                  <div className="w-[62%] h-[46%] rounded bg-slate-800/90 border border-sky-300/30 flex justify-evenly items-stretch px-1">
+                  <div className="w-[58%] h-[44%] rounded bg-slate-800/90 border border-sky-300/30 flex justify-evenly items-stretch px-1">
                     {[0, 1, 2, 3].map((b) => (
                       <span key={b} className="w-[2px] bg-slate-400/80" />
                     ))}
                   </div>
-                  <span className="text-[8px] sm:text-[10px] font-bold text-sky-200">
+                  <span className="text-[9px] sm:text-[11px] font-bold text-sky-200">
                     In Prison
                   </span>
                 </div>
@@ -190,12 +191,12 @@ export function GameBoard({
 
               {tile.type === 'vacation' && (
                 <div className="flex flex-col items-center justify-center h-full text-center gap-0.5">
-                  <Palmtree className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
-                  <span className="text-[8px] sm:text-[10px] font-bold text-white leading-none">
+                  <Palmtree className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-400" />
+                  <span className="text-[10px] sm:text-xs font-bold text-white leading-none">
                     Vacation
                   </span>
                   {state.settings.vacationCash && (
-                    <span className="text-[8px] sm:text-[10px] font-bold text-sky-300">
+                    <span className="text-[9px] sm:text-[11px] font-bold text-sky-300">
                       ${state.vacationCash}
                     </span>
                   )}
@@ -203,101 +204,173 @@ export function GameBoard({
               )}
 
               {tile.type === 'go_to_prison' && (
-                <div className="flex flex-col items-center justify-center h-full text-center gap-0.5">
-                  <Skull className="w-4 h-4 sm:w-5 sm:h-5 text-rose-400" />
-                  <span className="text-[7px] sm:text-[9px] font-bold text-rose-200 leading-tight">
+                <div className="flex flex-col items-center justify-center h-full text-center gap-1">
+                  <Skull className="w-5 h-5 sm:w-6 sm:h-6 text-rose-400" />
+                  <span className="text-[9px] sm:text-[11px] font-bold text-rose-200 leading-tight">
                     Go to Prison
                   </span>
                 </div>
               )}
 
-              {/* SPECIAL INNER TILES */}
-              {tile.type === 'treasure' && (
-                <div className="flex flex-col items-center justify-center h-full text-center gap-0.5">
-                  <Archive className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
-                  <span className="text-[7px] sm:text-[9px] font-bold text-amber-200 leading-tight">
-                    Treasure
-                  </span>
-                </div>
-              )}
-
-              {tile.type === 'surprise' && (
-                <div className="flex flex-col items-center justify-center h-full text-center gap-0.5">
-                  <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5 text-sky-400" />
-                  <span className="text-[7px] sm:text-[9px] font-bold text-sky-200 leading-tight">
-                    Surprise
-                  </span>
-                </div>
-              )}
-
-              {tile.type === 'tax' && (
-                <div className="flex flex-col items-center justify-center h-full text-center gap-0.5">
-                  <Receipt className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-300" />
-                  <span className="text-[7px] sm:text-[8.5px] font-bold text-slate-200 leading-tight">
-                    Mystery
-                  </span>
-                  <span className="text-[8px] sm:text-[9.5px] font-black text-cyan-300">
-                    Tax ?
-                  </span>
-                </div>
-              )}
-
-              {tile.type === 'airport' && (
-                <div className="flex flex-col items-center justify-between h-full py-0.5 text-center">
-                  <span className="text-[8px] sm:text-[9px] font-bold text-white/90 drop-shadow">
+              {/* LEFT / RIGHT HORIZONTAL TILES (Wider & super readable like screenshot!) */}
+              {isHorizontalSide && tile.type === 'property' && (
+                <div
+                  className={`flex items-center justify-between w-full gap-1.5 ${
+                    side === 'right' ? 'flex-row-reverse' : 'flex-row'
+                  }`}
+                >
+                  <span className="text-[10px] sm:text-[11px] font-extrabold text-white/95 shrink-0">
                     ${tile.price}
                   </span>
-                  <Plane className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-200" />
-                  <span className="text-[6.5px] sm:text-[8.5px] font-semibold text-white leading-tight line-clamp-2 px-0.5">
+                  <span className="text-[10px] sm:text-[11.5px] font-bold text-white truncate text-center flex-1">
                     {tile.name}
                   </span>
+                  <FlagIcon
+                    code={tile.flagCode}
+                    className="w-4 h-4 sm:w-5 sm:h-5 rounded-full ring-1 ring-white/40 shrink-0"
+                  />
                 </div>
               )}
 
-              {tile.type === 'utility' && (
-                <div className="flex flex-col items-center justify-between h-full py-0.5 text-center">
-                  <span className="text-[8px] sm:text-[9px] font-bold text-white/90 drop-shadow">
+              {isHorizontalSide && tile.type === 'airport' && (
+                <div
+                  className={`flex items-center justify-between w-full gap-1.5 ${
+                    side === 'right' ? 'flex-row-reverse' : 'flex-row'
+                  }`}
+                >
+                  <span className="text-[10px] sm:text-[11px] font-extrabold text-white/95 shrink-0">
                     ${tile.price}
+                  </span>
+                  <span className="text-[10px] sm:text-[11px] font-bold text-white truncate text-center flex-1">
+                    {tile.name}
+                  </span>
+                  <Plane className="w-4 h-4 text-sky-300 shrink-0" />
+                </div>
+              )}
+
+              {isHorizontalSide && tile.type === 'utility' && (
+                <div
+                  className={`flex items-center justify-between w-full gap-1.5 ${
+                    side === 'right' ? 'flex-row-reverse' : 'flex-row'
+                  }`}
+                >
+                  <span className="text-[10px] sm:text-[11px] font-extrabold text-white/95 shrink-0">
+                    ${tile.price}
+                  </span>
+                  <span className="text-[10px] sm:text-[11px] font-bold text-white truncate text-center flex-1">
+                    {tile.name}
                   </span>
                   {tile.id.includes('power') ? (
-                    <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+                    <Zap className="w-4 h-4 text-amber-300 shrink-0" />
                   ) : (
-                    <Droplets className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
+                    <Droplets className="w-4 h-4 text-cyan-300 shrink-0" />
                   )}
-                  <span className="text-[6.5px] sm:text-[8.5px] font-semibold text-white leading-tight line-clamp-2 px-0.5">
-                    {tile.name}
+                </div>
+              )}
+
+              {isHorizontalSide && (tile.type === 'treasure' || tile.type === 'surprise' || tile.type === 'tax') && (
+                <div className="flex items-center justify-center w-full gap-1.5">
+                  {tile.type === 'treasure' && <Archive className="w-4 h-4 text-amber-400 shrink-0" />}
+                  {tile.type === 'surprise' && <HelpCircle className="w-4 h-4 text-sky-400 shrink-0" />}
+                  {tile.type === 'tax' && <Receipt className="w-4 h-4 text-cyan-300 shrink-0" />}
+                  <span
+                    className={`text-[10px] sm:text-[11px] font-bold truncate ${
+                      tile.type === 'treasure'
+                        ? 'text-amber-200'
+                        : tile.type === 'tax'
+                          ? 'text-cyan-200'
+                          : 'text-sky-200'
+                    }`}
+                  >
+                    {tile.type === 'tax' ? 'Mystery Tax ?' : tile.name}
                   </span>
                 </div>
               )}
 
-              {/* PROPERTY TILES */}
-              {tile.type === 'property' && (
-                <div className="flex flex-col items-center justify-between h-full w-full py-0.5 text-center">
-                  <span className="text-[8px] sm:text-[9.5px] font-extrabold text-white/95 drop-shadow leading-none">
+              {/* TOP / BOTTOM VERTICAL TILES */}
+              {!isHorizontalSide && tile.type === 'property' && (
+                <div
+                  className={`flex items-center justify-between h-full w-full py-0.5 text-center ${
+                    side === 'bottom' ? 'flex-col-reverse' : 'flex-col'
+                  }`}
+                >
+                  <span className="text-[9.5px] sm:text-[10.5px] font-extrabold text-white/95 leading-none">
                     ${tile.price}
                   </span>
-
-                  <span className="text-[7px] sm:text-[9px] font-bold text-white leading-tight line-clamp-2 px-0.5 drop-shadow-sm">
+                  <span className="text-[9px] sm:text-[10.5px] font-bold text-white leading-tight line-clamp-2 px-0.5">
                     {tile.name}
                   </span>
-
-                  <div className="flex items-center justify-center">
-                    <FlagIcon
-                      code={tile.flagCode}
-                      className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full ring-1 ring-white/40"
-                    />
-                  </div>
+                  <FlagIcon
+                    code={tile.flagCode}
+                    className="w-4 h-4 sm:w-[18px] sm:h-[18px] rounded-full ring-1 ring-white/40 shrink-0"
+                  />
                 </div>
               )}
+
+              {!isHorizontalSide && tile.type === 'airport' && (
+                <div
+                  className={`flex items-center justify-between h-full w-full py-0.5 text-center ${
+                    side === 'bottom' ? 'flex-col-reverse' : 'flex-col'
+                  }`}
+                >
+                  <span className="text-[9.5px] sm:text-[10.5px] font-extrabold text-white/95 leading-none">
+                    ${tile.price}
+                  </span>
+                  <span className="text-[8.5px] sm:text-[10px] font-bold text-white leading-tight line-clamp-2 px-0.5">
+                    {tile.name}
+                  </span>
+                  <Plane className="w-4 h-4 text-sky-300 shrink-0" />
+                </div>
+              )}
+
+              {!isHorizontalSide && tile.type === 'utility' && (
+                <div
+                  className={`flex items-center justify-between h-full w-full py-0.5 text-center ${
+                    side === 'bottom' ? 'flex-col-reverse' : 'flex-col'
+                  }`}
+                >
+                  <span className="text-[9.5px] sm:text-[10.5px] font-extrabold text-white/95 leading-none">
+                    ${tile.price}
+                  </span>
+                  <span className="text-[8.5px] sm:text-[10px] font-bold text-white leading-tight line-clamp-2 px-0.5">
+                    {tile.name}
+                  </span>
+                  {tile.id.includes('power') ? (
+                    <Zap className="w-4 h-4 text-amber-300 shrink-0" />
+                  ) : (
+                    <Droplets className="w-4 h-4 text-cyan-300 shrink-0" />
+                  )}
+                </div>
+              )}
+
+              {!isHorizontalSide &&
+                (tile.type === 'treasure' || tile.type === 'surprise' || tile.type === 'tax') && (
+                  <div className="flex flex-col items-center justify-center h-full text-center gap-0.5">
+                    {tile.type === 'treasure' && <Archive className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />}
+                    {tile.type === 'surprise' && <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5 text-sky-400" />}
+                    {tile.type === 'tax' && <Receipt className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-300" />}
+                    <span
+                      className={`text-[8.5px] sm:text-[10px] font-bold leading-tight ${
+                        tile.type === 'treasure'
+                          ? 'text-amber-200'
+                          : tile.type === 'tax'
+                            ? 'text-cyan-200'
+                            : 'text-sky-200'
+                      }`}
+                    >
+                      {tile.type === 'tax' ? 'Tax ?' : tile.name}
+                    </span>
+                  </div>
+                )}
 
               {/* Houses / Hotel indicator */}
               {ownership && ownership.houses > 0 && (
                 <div className="absolute bottom-0.5 right-0.5 flex items-center gap-[1px] rounded bg-[#050d1f]/90 px-1 py-[1px] z-10">
                   {ownership.houses === 5 ? (
-                    <Building2 className="w-2.5 h-2.5 text-amber-400" />
+                    <Building2 className="w-3 h-3 text-amber-400" />
                   ) : (
                     Array.from({ length: ownership.houses }).map((_, idx) => (
-                      <Home key={idx} className="w-2 h-2 text-emerald-400" />
+                      <Home key={idx} className="w-2.5 h-2.5 text-emerald-400" />
                     ))
                   )}
                 </div>
@@ -331,7 +404,6 @@ export function GameBoard({
         >
           <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-64 rounded-full bg-sky-500/10 blur-3xl" />
 
-          {/* Top Bar */}
           <div className="relative z-10 w-full flex items-center justify-between text-xs text-slate-400">
             <span className="font-mono font-bold text-sky-300/80">
               {EN.roomCodeLabel}: {state.roomCode}
@@ -344,11 +416,9 @@ export function GameBoard({
             )}
           </div>
 
-          {/* Center Interactive Hub */}
-          <div className="relative z-10 flex flex-col items-center justify-center gap-3.5 my-auto w-full max-w-sm">
-            <Dice3D dice={state.dice} rolling={rolling} size="lg" />
+          <div className="relative z-10 flex flex-col items-center justify-center gap-3.5 my-auto w-full max-w-md">
+            <Dice3D dice={state.dice} rolling={rolling} rollSeq={state.rollSeq} size="lg" />
 
-            {/* LOBBY */}
             {state.status === 'lobby' && (
               <div className="space-y-3 w-full">
                 <div className="flex items-center justify-center gap-2 text-xs sm:text-sm text-slate-200 flex-wrap">
@@ -381,7 +451,6 @@ export function GameBoard({
               </div>
             )}
 
-            {/* PLAYING */}
             {state.status === 'playing' && currentPlayer && (
               <div className="space-y-3 w-full">
                 <div className="flex items-center justify-center gap-2">
@@ -425,7 +494,7 @@ export function GameBoard({
                           onClick={() =>
                             onDispatch({ type: 'ROLL_DICE', playerId: activeControlId })
                           }
-                          className="rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 disabled:opacity-50 px-6 py-2.5 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-sky-500/30 transition cursor-pointer"
+                          className="rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 disabled:opacity-50 px-7 py-2.5 text-sm font-extrabold text-white shadow-lg shadow-sky-500/30 transition cursor-pointer"
                         >
                           {EN.rollDice}
                         </button>
@@ -438,7 +507,7 @@ export function GameBoard({
                           onClick={() =>
                             onDispatch({ type: 'BUY_PROPERTY', playerId: activeControlId })
                           }
-                          className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 transition cursor-pointer"
+                          className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 transition cursor-pointer"
                         >
                           {EN.buyFor} ${currentTile.price}
                         </button>
@@ -446,9 +515,9 @@ export function GameBoard({
                           onClick={() =>
                             onDispatch({ type: 'SKIP_PROPERTY', playerId: activeControlId })
                           }
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 px-4 py-2 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-amber-600/20 transition cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-amber-600/20 transition cursor-pointer"
                         >
-                          {state.settings.auction && <Gavel className="w-3.5 h-3.5" />}
+                          {state.settings.auction && <Gavel className="w-4 h-4" />}
                           <span>
                             {state.settings.auction ? EN.sendToAuction : EN.declineBuy}
                           </span>
@@ -464,7 +533,7 @@ export function GameBoard({
                             onClick={() =>
                               onDispatch({ type: 'ROLL_DICE', playerId: activeControlId })
                             }
-                            className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 px-4 py-2 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-sky-500/30 transition cursor-pointer"
+                            className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-sky-500/30 transition cursor-pointer"
                           >
                             {EN.rollAgain}
                           </button>
@@ -473,7 +542,7 @@ export function GameBoard({
                           onClick={() =>
                             onDispatch({ type: 'END_TURN', playerId: activeControlId })
                           }
-                          className="rounded-xl bg-blue-600 hover:bg-blue-500 px-5 py-2 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-blue-600/25 transition cursor-pointer"
+                          className="rounded-xl bg-blue-600 hover:bg-blue-500 px-6 py-2 text-sm font-extrabold text-white shadow-lg shadow-blue-600/25 transition cursor-pointer"
                         >
                           {EN.endTurn}
                         </button>
@@ -482,9 +551,8 @@ export function GameBoard({
                   </div>
                 )}
 
-                {/* Drawn Card / Mystery Tax Toast */}
                 {state.lastCard && (
-                  <div className="mx-auto max-w-xs rounded-xl border border-sky-400/35 bg-[#0d1f48]/95 px-3 py-2 text-xs shadow-lg">
+                  <div className="mx-auto max-w-sm rounded-xl border border-sky-400/35 bg-[#0d1f48]/95 px-3.5 py-2.5 text-xs shadow-lg">
                     <div className="flex items-center justify-between gap-2 mb-0.5">
                       <span className="inline-flex items-center gap-1 font-extrabold text-sky-300">
                         <Sparkles className="w-3.5 h-3.5" />
@@ -505,7 +573,6 @@ export function GameBoard({
               </div>
             )}
 
-            {/* FINISHED */}
             {state.status === 'finished' && winner && (
               <div className="space-y-3">
                 <div className="text-lg font-black text-amber-300">{EN.winnerTitle}</div>
@@ -525,8 +592,7 @@ export function GameBoard({
             )}
           </div>
 
-          {/* Bottom Compact Live Log */}
-          <div className="relative z-10 w-full max-w-md border-t border-sky-400/15 pt-2 text-[11px] space-y-0.5 max-h-24 overflow-y-auto text-left">
+          <div className="relative z-10 w-full max-w-lg border-t border-sky-400/15 pt-2 text-[11px] space-y-0.5 max-h-24 overflow-y-auto text-left">
             {state.logs.slice(0, 6).map((log) => (
               <div
                 key={log.id}
