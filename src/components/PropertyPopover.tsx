@@ -1,6 +1,6 @@
 'use client';
 
-import { Building2, Dices, Droplets, Home, Lock, Plane, Unlock, X, Zap } from 'lucide-react';
+import { Building2, Dices, DollarSign, Droplets, Home, Lock, Plane, Unlock, X, Zap } from 'lucide-react';
 import { FlagIcon } from '@/components/FlagIcon';
 import { getAvatarColor } from '@/data/avatars';
 import { EN } from '@/data/i18n';
@@ -8,6 +8,7 @@ import {
   canBuildOnTile,
   canMortgageTile,
   canSellHouseOnTile,
+  canSellPropertyTile,
   canUnmortgageTile,
   getUnmortgageCost,
   ownsFullCountry,
@@ -35,6 +36,7 @@ export function PropertyPopover({
   const fullSet = owner ? ownsFullCountry(state, owner.id, tile.countryId) : false;
   const buildCheck = isOwner ? canBuildOnTile(state, myPlayerId, tile.index) : { ok: false };
   const canSell = isOwner ? canSellHouseOnTile(state, myPlayerId, tile.index) : false;
+  const sellPropCheck = isOwner ? canSellPropertyTile(state, myPlayerId, tile.index) : { ok: false };
   const canMort = isOwner ? canMortgageTile(state, myPlayerId, tile.index) : false;
   const canUnmort = isOwner ? canUnmortgageTile(state, myPlayerId, tile.index) : false;
 
@@ -288,6 +290,23 @@ export function PropertyPopover({
                     {EN.unmortgage} (-${getUnmortgageCost(tile)})
                   </button>
                 )}
+
+                <button
+                  disabled={!sellPropCheck.ok}
+                  title={sellPropCheck.reason}
+                  onClick={() => {
+                    onDispatch({
+                      type: 'SELL_PROPERTY',
+                      playerId: myPlayerId,
+                      tileIndex: tile.index,
+                    });
+                    onClose();
+                  }}
+                  className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl bg-rose-600/85 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-2 text-xs font-bold text-white transition cursor-pointer"
+                >
+                  <DollarSign className="w-3.5 h-3.5" />
+                  {EN.sellProperty} (+${Math.floor((tile.price ?? 0) / 2)})
+                </button>
               </div>
             </div>
           )}

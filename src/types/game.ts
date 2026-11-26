@@ -203,6 +203,7 @@ export type GameAction =
   | { type: 'FINALIZE_AUCTION' }
   | { type: 'BUILD_HOUSE'; playerId: string; tileIndex: number }
   | { type: 'SELL_HOUSE'; playerId: string; tileIndex: number }
+  | { type: 'SELL_PROPERTY'; playerId: string; tileIndex: number }
   | { type: 'MORTGAGE_PROPERTY'; playerId: string; tileIndex: number }
   | { type: 'UNMORTGAGE_PROPERTY'; playerId: string; tileIndex: number }
   | { type: 'PROPOSE_TRADE'; playerId: string; offer: Omit<TradeOffer, 'id' | 'status' | 'createdAt'> }

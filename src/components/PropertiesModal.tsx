@@ -1,6 +1,6 @@
 'use client';
 
-import { Building2, Home, Lock, Unlock, X } from 'lucide-react';
+import { Building2, DollarSign, Home, Lock, Unlock, X } from 'lucide-react';
 import { FlagIcon } from '@/components/FlagIcon';
 import { EN } from '@/data/i18n';
 import { getMap } from '@/data/maps';
@@ -8,6 +8,7 @@ import {
   canBuildOnTile,
   canMortgageTile,
   canSellHouseOnTile,
+  canSellPropertyTile,
   canUnmortgageTile,
   getUnmortgageCost,
   ownsFullCountry,
@@ -63,6 +64,7 @@ export function PropertiesModal({
               const fullSet = ownsFullCountry(state, myPlayerId, tile.countryId);
               const buildCheck = canBuildOnTile(state, myPlayerId, tile.index);
               const canSell = canSellHouseOnTile(state, myPlayerId, tile.index);
+              const sellPropCheck = canSellPropertyTile(state, myPlayerId, tile.index);
               const canMort = canMortgageTile(state, myPlayerId, tile.index);
               const canUnmort = canUnmortgageTile(state, myPlayerId, tile.index);
 
@@ -174,6 +176,24 @@ export function PropertiesModal({
                         </span>
                       </button>
                     )}
+
+                    <button
+                      disabled={!sellPropCheck.ok}
+                      title={sellPropCheck.reason}
+                      onClick={() =>
+                        onDispatch({
+                          type: 'SELL_PROPERTY',
+                          playerId: myPlayerId,
+                          tileIndex: tile.index,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600/85 hover:bg-rose-500 disabled:opacity-35 px-2.5 py-1.5 text-xs font-bold text-white transition cursor-pointer"
+                    >
+                      <DollarSign className="w-3.5 h-3.5" />
+                      <span>
+                        {EN.sellProperty} (+${Math.floor((tile.price ?? 0) / 2)})
+                      </span>
+                    </button>
                   </div>
                 </div>
               );

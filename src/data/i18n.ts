@@ -89,6 +89,7 @@ export const EN = {
   buildHouse: 'Build House',
   buildHotel: 'Build Hotel',
   sellBuilding: 'Sell Building',
+  sellProperty: 'Sell Property',
   mortgage: 'Mortgage',
   unmortgage: 'Unmortgage',
   priceLabel: 'Price',

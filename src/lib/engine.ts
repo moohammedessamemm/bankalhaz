@@ -166,6 +166,28 @@ export function canMortgageTile(state: GameState, playerId: string, tileIndex: n
   return true;
 }
 
+export function canSellPropertyTile(
+  state: GameState,
+  playerId: string,
+  tileIndex: number
+): { ok: boolean; reason?: string } {
+  if (state.status !== 'playing') return { ok: false };
+  const map = getMap(state.settings.mapId);
+  const tile = map.tiles[tileIndex];
+  const ownership = state.properties[tileIndex];
+  if (!tile || !ownership || ownership.ownerId !== playerId) return { ok: false };
+  if (ownership.mortgaged) {
+    return { ok: false, reason: 'Unmortgage this property before selling it' };
+  }
+  if (tile.type === 'property' && tile.countryId) {
+    const countryTiles = getCountryTiles(map, tile.countryId);
+    if (countryTiles.some((t) => (state.properties[t.index]?.houses ?? 0) > 0)) {
+      return { ok: false, reason: 'Sell all buildings in this country first' };
+    }
+  }
+  return { ok: true };
+}
+
 export function canUnmortgageTile(state: GameState, playerId: string, tileIndex: number): boolean {
   if (state.status !== 'playing' || !state.settings.mortgage) return false;
   const map = getMap(state.settings.mapId);
@@ -1144,6 +1166,28 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       };
       return bump(
         addLog(next, `${player.name} sold a building in ${tile.name} (+$${refund})`, 'warn')
+      );
+    }
+
+    case 'SELL_PROPERTY': {
+      const check = canSellPropertyTile(state, action.playerId, action.tileIndex);
+      if (!check.ok) return state;
+      const map = getMap(state.settings.mapId);
+      const tile = map.tiles[action.tileIndex];
+      const refund = Math.floor((tile.price ?? 0) / 2);
+      const player = state.players.find((p) => p.id === action.playerId)!;
+      const updatedProps = { ...state.properties };
+      delete updatedProps[action.tileIndex];
+
+      const next: GameState = {
+        ...state,
+        players: state.players.map((p) =>
+          p.id === action.playerId ? { ...p, cash: p.cash + refund } : p
+        ),
+        properties: updatedProps,
+      };
+      return bump(
+        addLog(next, `${player.name} sold ${tile.name} back to the bank (+$${refund})`, 'warn')
       );
     }
 
